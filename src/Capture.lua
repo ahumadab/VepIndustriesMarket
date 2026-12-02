@@ -76,13 +76,30 @@ local NOT_COMPARED = {
     tooLate = function(s) return duration(s) .. " après le précédent (2 h au plus), ventes non mesurées" end,
 }
 
+-- Zones of the neutral auction houses (Everlook, Gadgetzan, Booty Bay), Classic's uiMapIDs, which Forever keeps:
+-- Winterspring, Tanaris, Stranglethorn Vale. A map inside one of them (a city, a sub-zone) counts too.
+local NEUTRAL_ZONES = { [1452] = true, [1446] = true, [1434] = true }
+
+-- the faction of the auction house the player stands at: M.NEUTRAL in a neutral auction house's zone, theirs otherwise
+function GM.HouseFaction()
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    for _ = 1, 10 do -- a map's parents, up to the world; bounded in case of a loop
+        if not map or map == 0 then break end
+        if NEUTRAL_ZONES[map] then return M.NEUTRAL end
+        local info = C_Map.GetMapInfo and C_Map.GetMapInfo(map)
+        map = info and info.parentMapID
+    end
+    return UnitFactionGroup("player")
+end
+
 -- one line after a full scan: what it gave, and when the next one would be compared
-local function outcome(compared, reason, seconds)
+local function outcome(compared, reason, seconds, neutral)
     local what = compared and "ventes mesurées sur " .. duration(seconds) or NOT_COMPARED[reason](seconds)
-    local from, to = M.NextScan()
+    local from, to = M.NextScan(neutral)
     local when = from <= time() and string.format("Prochain scan utile avant %s.", date("%H:%M", to))
         or string.format("Prochain scan utile entre %s et %s.", date("%H:%M", from), date("%H:%M", to))
-    return string.format("Scan complet enregistré : %d objets, %s. %s", M.Status().items, what, when)
+    return string.format("Scan complet %s : %d objets, %s. %s",
+        neutral and "de l'hôtel des ventes neutre enregistré à part" or "enregistré", M.Status(neutral).items, what, when)
 end
 
 local function ingest(n, get)
@@ -90,11 +107,12 @@ local function ingest(n, get)
         if job.where == "scan" then return GM.Say("un Scan complet est déjà en cours d'enregistrement.") end
     end
     GM.Say(string.format("enregistrement du Scan complet en cours (%d enchères)…", n))
+    local faction = GM.HouseFaction() -- now, at the auction house
     GM.Run("scan", function()
-        local compared, reason, seconds = M.Ingest(toFullScan(n, get), time(), GetRealmName(),
-            UnitFactionGroup("player"), UnitName("player"))
+        local compared, reason, seconds = M.Ingest(toFullScan(n, get), time(), GetRealmName(), faction,
+            UnitName("player"))
         if compared == nil then return GM.Say("Scan complet vide : ignoré.") end
-        GM.Say(outcome(compared, reason, seconds))
+        GM.Say(outcome(compared, reason, seconds, faction == M.NEUTRAL))
         if compared then GM.Exchange.Announce() end
     end)
 end

@@ -41,6 +41,11 @@ Résultat de la comparaison de deux scans complets consécutifs d'un même joueu
 _Avoid_: Diff, delta, paire de scans
 _Code_: `comparison` (`start`, `finish`, `items`)
 
+**Hôtel des ventes neutre**:
+Celui d'Everlook, de Gadgetzan ou de Booty Bay, reconnu à la zone où le joueur scanne (Winterspring, Tanaris, Stranglethorn Vale). Ses scans complets forment leur propre chaîne et ses Comparaisons partent au VPS en faction `Neutral`, mais n'entrent pas dans le Résumé quotidien, qui est celui de l'hôtel des ventes de la faction du joueur.
+_Avoid_: HV goblin
+_Code_: `M.NEUTRAL`, `neutralScan`, `GM.HouseFaction`
+
 **Tranche**:
 Demi-heure fixe du jour Auctionator (00:00-00:30, ...), unité de fusion des Comparaisons : chaque Comparaison répartit ses ventes au prorata du temps passé dans chaque Tranche ; sur une même Tranche, les Comparaisons d'un même auteur s'additionnent et celles de plusieurs auteurs donnent leur moyenne, pour ne pas compter deux fois les mêmes achats. Règle et cas communs à l'addon et au serveur : `tests/merge-cases.json`.
 _Avoid_: Créneau, slot, bucket

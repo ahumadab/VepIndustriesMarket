@@ -113,3 +113,13 @@ local okNo, e5 = pcall(fire, "PLAYER_LOGIN")
 ok(okNo and lastSaid():find("Auctionator absent"), "sans Auctionator : message sans erreur " .. tostring(e5))
 Auctionator = auctionator
 
+-- the auction house's faction: neutral in the zone of Everlook, Gadgetzan or Booty Bay, or a map inside it
+local maps = { [1452] = { parentMapID = 1414 }, [1414] = { parentMapID = 947 }, [947] = { parentMapID = 0 },
+  [9001] = { parentMapID = 1446 }, [1446] = { parentMapID = 1414 }, [1458] = { parentMapID = 1415 } }
+local at
+C_Map = { GetBestMapForUnit = function() return at end, GetMapInfo = function(id) return maps[id] end }
+local function house(map) at = map; return VepIndustriesMarket.HouseFaction() end
+ok(house(1452) == "Neutral" and house(9001) == "Neutral" and house(1458) == "Horde" and house(nil) == "Horde",
+  "faction de l'hotel des ventes : neutre a Winterspring, Tanaris (sous-carte), sinon celle du joueur")
+C_Map = nil
+ok(VepIndustriesMarket.HouseFaction() == "Horde", "sans C_Map : faction du joueur")
