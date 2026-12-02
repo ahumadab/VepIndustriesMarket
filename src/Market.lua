@@ -1,5 +1,6 @@
 -- VepIndustriesMarket market: the single entry point the UI reads. No UI, testable outside the game.
--- Saved in VepIndustriesMarketDB: fullScan = { time, items = { [itemID] = tiers string } } (latest full scan only)
+-- Saved in VepIndustriesMarketDB: fullScan = { time, items = { [itemID] = tiers string } } (latest full scan of the
+-- player's faction auction house only), neutralScan (the same, of a neutral auction house: its own chain of scans)
 -- daily = { [itemID] = { [Auctionator day] = "price stock scans[ estimatedSales seconds]" } } (daily summary, its estimated
 -- sales merged by Tranche from the Comparisons) and comparisons = { { author, realm, faction, start, finish, items =
 -- "itemID sold stock price,..." }, ... } (the latest, ours and those received in game, see addComparison and
@@ -12,6 +13,9 @@ GM.Market = GM.Market or {}
 local M = GM.Market
 
 M.WINDOW = T.WINDOW
+-- faction of the neutral auction houses (Everlook, Gadgetzan, Booty Bay), as the server takes it: their Comparisons
+-- are kept and sent, but stay out of the daily summary, which is the faction auction house's
+M.NEUTRAL = "Neutral"
 -- verdict from reliable estimated sales, by the days the current stock lasts at that pace: demand below DEMAND_DAYS,
 -- saturated above SATURATED_DAYS (stock left without any sale included), stable between.
 -- ponytail: provisional, picked on one evening of scans (2026-11-21); calibrate with Boris on 3 days of scans (#7)
@@ -207,7 +211,7 @@ function M.Merge(comparisons, day0, first, last)
 end
 
 -- Keeps Comparison `c` (once per author and start) and adds to the daily summary what it changes in the merge of
--- the Tranches it covers, against the kept Comparisons of the same auction house.
+-- the Tranches it covers, against the kept Comparisons of the same auction house; a neutral one is only kept.
 local function addComparison(db, c, day0)
     local kept, near = db.comparisons or {}, {}
     local first, last = tranches(c, day0)
@@ -216,12 +220,14 @@ local function addComparison(db, c, day0)
         if o.realm == c.realm and o.faction == c.faction and o.finish > day0 + first * TRANCHE
             and o.start < day0 + (last + 1) * TRANCHE then near[#near + 1] = o end
     end
-    local before = M.Merge(near, day0, first, last)
-    near[#near + 1] = c
-    for id, ks in pairs(M.Merge(near, day0, first, last)) do
-        for k, v in pairs(ks) do
-            local b = before[id] and before[id][k] or { 0, 0 }
-            addSales(db.daily, id, trancheDay(k), v[1] - b[1], v[2] - b[2])
+    if c.faction ~= M.NEUTRAL then
+        local before = M.Merge(near, day0, first, last)
+        near[#near + 1] = c
+        for id, ks in pairs(M.Merge(near, day0, first, last)) do
+            for k, v in pairs(ks) do
+                local b = before[id] and before[id][k] or { 0, 0 }
+                addSales(db.daily, id, trancheDay(k), v[1] - b[1], v[2] - b[2])
+            end
         end
     end
     kept[#kept + 1] = c
@@ -300,7 +306,9 @@ end
 -- Full scan: { [itemID] = { { price (unit, integer copper), size, count, timeLeft }, ... } } taken at time `now`
 -- by character `author` on the auction house of `realm` and `faction` (one per faction: scans to compare must share
 -- both). The account's Comparisons all take the first author's name (db.author).
--- Replaces the stored full scan and adds it to the daily summary (lowest price, highest stock of the day). Compared
+-- Replaces the stored full scan and adds it to the daily summary (lowest price, highest stock of the day). A scan of
+-- a neutral auction house (faction M.NEUTRAL) replaces the stored neutral scan instead and stays out of the daily
+-- summary, its Comparison too: the faction auction house's chain of scans goes on past it. Compared
 -- with the stored scan when it is from the same auction house, at most MAX_GAP older: a Comparison, kept and merged
 -- by Tranche into the estimated sales of the daily summary. A scan
 -- without any auction is ignored; one less than MIN_GAP newer, or holding the same data (/vim relire), is not
@@ -329,7 +337,9 @@ function M.Ingest(scan, now, realm, faction, author)
     -- the account's author: its full scans form one chain whatever the character scanning
     db.author = db.author or author
     db.daily = db.daily or {}
-    local prev, daily = db.fullScan, db.daily
+    local neutral = faction == M.NEUTRAL
+    local key = neutral and "neutralScan" or "fullScan"
+    local prev, daily = db[key], db.daily
     local reason = not prev and "first" or (prev.realm ~= realm or prev.faction ~= faction) and "otherHouse" or nil
     local elapsed = not reason and now - prev.time or nil
     local gap = elapsed
@@ -350,12 +360,12 @@ function M.Ingest(scan, now, realm, faction, author)
         done = done + 1
         if done % 200 == 0 then pause() end
         local tiers = scan[id]
-        addDay(daily, id, day, tiers[1].price, stocks[id])
+        if not neutral then addDay(daily, id, day, tiers[1].price, stocks[id]) end
         if gap then entry(id, before[id] and estimatedSales(decode(before[id]), tiers, gap), stocks[id], tiers[1].price) end
     end
     for id, encoded in pairs(before) do -- sold out
         if not items[id] then
-            addDay(daily, id, day, nil, 0)
+            if not neutral then addDay(daily, id, day, nil, 0) end
             entry(id, estimatedSales(decode(encoded), {}, gap), 0, nil)
         end
     end
@@ -370,7 +380,7 @@ function M.Ingest(scan, now, realm, faction, author)
         end
         if next(days) == nil then daily[id] = nil end
     end
-    db.fullScan = { time = now, realm = realm, faction = faction, items = items }
+    db[key] = { time = now, realm = realm, faction = faction, items = items }
     if gap then return true, nil, gap end
     return false, reason, elapsed
 end
@@ -378,16 +388,17 @@ end
 -- the server's least gap between two full scans
 local SERVER_GAP = 900
 
--- first and last time a full scan would be compared with the stored one (Unix seconds), nil without one
-function M.NextScan()
-    local fs = VepIndustriesMarketDB and VepIndustriesMarketDB.fullScan
+-- first and last time a full scan would be compared with the stored one (Unix seconds), nil without one; the
+-- neutral auction house's when `neutral`
+function M.NextScan(neutral)
+    local fs = VepIndustriesMarketDB and VepIndustriesMarketDB[neutral and "neutralScan" or "fullScan"]
     if fs then return fs.time + math.max(MIN_GAP, SERVER_GAP), fs.time + MAX_GAP end
 end
 
 -- { time, realm, faction, items, bytes } of the stored full scan (bytes: rough size on disk, daily summary and
--- Comparisons included), nil without one
-function M.Status()
-    local fs = VepIndustriesMarketDB and VepIndustriesMarketDB.fullScan
+-- Comparisons included), nil without one; the neutral auction house's full scan when `neutral`
+function M.Status(neutral)
+    local fs = VepIndustriesMarketDB and VepIndustriesMarketDB[neutral and "neutralScan" or "fullScan"]
     if not fs then return nil end
     local items, bytes = 0, 0
     for _, s in pairs(fs.items) do items, bytes = items + 1, bytes + #s + 16 end

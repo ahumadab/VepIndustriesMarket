@@ -138,6 +138,29 @@ M.Ingest({ [999] = { tier(1, 1, 1, 3) } }, t3 + 4000, "PvE", "Alliance", "Boris"
 ok(near(rate(910), 36), "autre faction : pas comparee")
 ok(rate(999999) == nil and M.Report(999999).confidence == nil, "objet sans scan complet : pas de ventes, sans erreur")
 
+-- a neutral auction house (Everlook, Gadgetzan, Booty Bay): its own chain of scans, out of the daily summary
+VepIndustriesMarketDB = {}
+M.Ingest({ [950] = { tier(100, 1, 5, 3) } }, t2, "PvE", "Horde", "Boris")
+local n1 = table.concat({ tostring(M.Ingest({ [950] = { tier(300, 1, 3, 3) }, [951] = { tier(50, 1, 9, 3) } },
+  t2 + 1200, "PvE", M.NEUTRAL, "Boris")) }, " ")
+local n2 = M.Ingest({ [950] = { tier(300, 1, 2, 3) }, [951] = { tier(50, 1, 4, 3) } }, t2 + 2400, "PvE", M.NEUTRAL, "Boris")
+local h2 = M.Ingest({ [950] = { tier(100, 1, 3, 3) } }, t2 + 3600, "PvE", "Horde", "Boris")
+local db = VepIndustriesMarketDB
+local byFaction = {}
+for _, c in ipairs(db.comparisons) do byFaction[c.faction] = c end
+local day950 = M.Report(950).daily[TODAY]
+ok(n1 == "false" and n2 == true and h2 == true and db.fullScan.time == t2 + 3600 and db.neutralScan.time == t2 + 2400,
+  "scan neutre : chaine a part, le scan de faction reste compare au precedent de faction")
+ok(byFaction.Horde and byFaction.Horde.start == t2 and byFaction.Neutral and byFaction.Neutral.start == t2 + 1200
+  and byFaction.Neutral.items:find("951 5 4 50"), "Comparaison neutre gardee, faction Neutral")
+ok(db.daily[951] == nil and day950.price == 100 and day950.scans == 2 and near(day950.estimatedSales, 2)
+  and day950.seconds == 3600, "scan et Comparaison neutres hors du resume quotidien")
+ok(M.Status(true).items == 2 and M.Status().items == 1 and M.NextScan(true) == t2 + 2400 + 900,
+  "etat et prochain scan de l'hotel des ventes neutre")
+ok(M.Receive({ author = "Ami", realm = "PvE", faction = M.NEUTRAL, start = t2 + 1300, finish = t2 + 2500,
+  items = "952 3 4 100" }, t2 + 2600) and #db.comparisons == 3 and db.daily[952] == nil,
+  "Comparaison neutre recue : gardee, hors du resume quotidien")
+
 -- what M.Ingest tells of each scan, and when the next one would be compared (M.NextScan)
 VepIndustriesMarketDB = {}
 local function said(...) return table.concat({ tostring(select(1, ...)), tostring(select(2, ...)), tostring(select(3, ...)) }, " ") end
