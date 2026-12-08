@@ -9,6 +9,7 @@
 Libs\ChatThrottleLib.lua
 Trend.lua
 Market.lua
+Alerts.lua
 Capture.lua
 Exchange.lua
 UI.lua

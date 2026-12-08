@@ -413,6 +413,102 @@ else
     end)
 end
 
+---------------------------------------------------------------- alerts
+local AL = GM.Alerts
+-- an Alerte's state (Alerts.Evaluate): its label and colour
+local STATE = {
+    [true] = { "vraie", TEXT.good },
+    [false] = { "fausse", TEXT.neutral },
+    stale = { "données trop vieilles", TEXT.bad },
+    missing = { "pas en vente", TEXT.bad },
+}
+local BANNER_SECONDS = 8
+
+-- one value of Alerts.Evaluate as the player reads it: an amount in coins (signed), units, or a number with a comma
+local function alertValue(v)
+    local x = v.value
+    if x == nil then return "?" end
+    if v.kind == "money" then return (x < 0 and "-" or "") .. money(math.abs(x)) end
+    if v.kind == "count" then return string.format("%d", math.floor(x + 0.5)) end
+    return (string.format("%.2f", x):gsub("%.?0+$", ""):gsub("%.", ","))
+end
+function GM.AlertValues(values)
+    local t = {}
+    for i, v in ipairs(values or {}) do t[i] = alertValue(v) end
+    return table.concat(t, " · ")
+end
+
+-- state, values of Alerts.State -> "vraie, 7g 52s"; a Condition that no longer parses (err) told as such
+function GM.AlertStateText(state, values)
+    if state == nil then return hex(TEXT.bad) .. "Condition illisible|r : " .. tostring(values) end
+    local s = STATE[state]
+    return hex(s[2]) .. s[1] .. "|r, " .. GM.AlertValues(values)
+end
+
+-- banner at the top of the screen: the Alerte's name (or how many fired), the detail under it
+local banner = CreateFrame("Frame", "VepIndustriesMarketAlertBanner", UIParent)
+banner:SetSize(700, 90); banner:SetPoint("TOP", UIParent, "TOP", 0, -150); banner:SetFrameStrata("HIGH")
+banner:Hide()
+local bannerTitle = banner:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+bannerTitle:SetPoint("TOP", banner, "TOP", 0, 0)
+local bannerDetail = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+bannerDetail:SetPoint("TOP", bannerTitle, "BOTTOM", 0, -6)
+local bannerShown = 0 -- the latest banner's number: an older one's timer does not hide it
+
+-- Alerts.Notify: a chat line per Alerte, one banner for all, the raid warning sound
+AL.Notify = function(fired)
+    local lines = {}
+    for i, f in ipairs(fired) do
+        local values = GM.AlertValues(f.values)
+        GM.Say(hex(TITLE) .. "Alerte|r « " .. f.alert.name .. " » : " .. values .. "  " .. hex(TEXT.muted)
+            .. AL.Display(f.alert.text) .. "|r")
+        lines[i] = f.alert.name .. " : " .. values
+    end
+    if #fired == 1 then
+        bannerTitle:SetText(hex(TITLE) .. fired[1].alert.name .. "|r")
+        bannerDetail:SetText(GM.AlertValues(fired[1].values) .. "\n" .. hex(TEXT.muted) .. AL.Display(fired[1].alert.text) .. "|r")
+    else
+        bannerTitle:SetText(hex(TITLE) .. #fired .. " Alertes|r")
+        bannerDetail:SetText(table.concat(lines, "\n"))
+    end
+    banner:Show()
+    bannerShown = bannerShown + 1
+    local mine = bannerShown
+    C_Timer.After(BANNER_SECONDS, function() if bannerShown == mine then banner:Hide() end end)
+    if PlaySound then PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master") end
+end
+
+local ALERT_USAGE = "/vim alerte <nom> : <condition> (ex. : /vim alerte Vends les essences : [Essence of Water].prix > 7g50)"
+    .. " | /vim alertes | /vim alerte suppr <n>"
+
+local function listAlerts()
+    local alerts, now = AL.List(), time()
+    if not alerts[1] then return GM.Say("aucune Alerte. " .. ALERT_USAGE) end
+    GM.Say(#alerts .. (#alerts > 1 and " Alertes :" or " Alerte :"))
+    for i, a in ipairs(alerts) do
+        GM.Say(string.format("%d. %s%s : %s — %s", i, a.name, a.enabled and "" or hex(TEXT.muted) .. " (désactivée)|r",
+            AL.Display(a.text), GM.AlertStateText(AL.State(a, now))))
+    end
+end
+
+-- /vim alerte <name> : <condition>, /vim alerte suppr <n>
+local function alertCommand(rest)
+    local n = rest:match("^suppr%s+(%d+)%s*$")
+    if n then
+        local a = AL.Remove(tonumber(n))
+        return GM.Say(a and string.format("Alerte « %s » supprimée.", a.name)
+            or "pas d'Alerte n° " .. n .. " : /vim alertes les liste.")
+    end
+    -- the name first: no item link nor bracket before the colon
+    local name, text = rest:match("^([^:|%[]-)%s*:%s*(.-)%s*$")
+    if not name or name == "" or text == "" then return GM.Say(ALERT_USAGE) end
+    local i, err = AL.Add(name, text)
+    if not i then return GM.Say(hex(TEXT.bad) .. "Condition refusée|r : " .. err) end
+    local a = AL.List()[i]
+    GM.Say(string.format("Alerte %d « %s » ajoutée : %s — %s", i, a.name, AL.Display(a.text),
+        GM.AlertStateText(AL.State(a, time()))))
+end
+
 ---------------------------------------------------------------- restore + slash
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
@@ -457,8 +553,12 @@ SlashCmdList.VEPINDUSTRIESMARKET = function(arg)
         GM.Reread()
     elseif cmd == "echange" then
         GM.Exchange.Send(rest ~= "" and rest or nil)
+    elseif cmd == "alerte" then
+        alertCommand(rest)
+    elseif cmd == "alertes" then
+        listAlerts()
     else
         GM.Say("/vim (fenêtre) | /vim item <lien> | /vim unpin | /vim tooltip | /vim status | /vim relire"
-            .. " | /vim echange [Prénom-Nom]")
+            .. " | /vim echange [Prénom-Nom] | " .. ALERT_USAGE)
     end
 end

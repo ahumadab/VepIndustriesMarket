@@ -418,6 +418,26 @@ local function itemEntry(items, id)
     return at and items:match("^[^,]+", at + 1)
 end
 
+-- Dernier relevé of item `id` on the auction house of `faction`: the most recent of the stored full scan and the kept
+-- Comparisons of that faction (their second scan), { time, price (nil: none listed), stock }; nil without any. An
+-- item a reading does not list has none in sale then: no price, stock 0.
+function M.LastReading(id, faction)
+    local db, best = VepIndustriesMarketDB or {}, nil
+    local fs = db.fullScan
+    if fs and fs.faction == faction then
+        local tiers, stock = fs.items[id] and decode(fs.items[id]) or {}, 0
+        for _, t in ipairs(tiers) do stock = stock + t.size * t.count end
+        best = { time = fs.time, price = tiers[1] and tiers[1].price, stock = stock }
+    end
+    for _, c in ipairs(db.comparisons or {}) do
+        if c.faction == faction and not (best and best.time >= c.finish) then
+            local stock, price = (itemEntry(c.items, id) or ""):match("^%d+ %S+ (%d+) (%S+)$")
+            best = { time = c.finish, price = tonumber(price), stock = tonumber(stock) or 0 }
+        end
+    end
+    return best
+end
+
 -- Daily summary of item `id`: ours alone without a data file. With one, up to the day it was generated, its estimated
 -- sales (every author's Comparisons it counts) and our Comparisons it doesn't count merged on top; after that day, ours,
 -- which it counts none of. A day the file holds no sales for the item (absent, or no compared time: scans before the
