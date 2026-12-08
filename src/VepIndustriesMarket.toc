@@ -13,3 +13,4 @@ Alerts.lua
 Capture.lua
 Exchange.lua
 UI.lua
+AlertsUI.lua

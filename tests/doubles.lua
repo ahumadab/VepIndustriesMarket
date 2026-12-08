@@ -99,7 +99,7 @@ C_ChatInfo = {
     return code
   end,
 }
-frames, textures = {}, {}
+frames, textures, fontStrings = {}, {}, {}
 -- texture double recording its color, height and visibility, to count the bars drawn
 local function texture()
   local t = stub("texture")
@@ -120,7 +120,7 @@ CreateFrame = function(kind, name)
   f.Hide = function() shown = false end
   f.SetScript = function(self, script, fn) rawset(self, script, fn) end
   f.SetSize = function(self, w, h) self.width, self.height = w, h end
-  -- edit boxes, buttons and check buttons: their text, focus and check recorded; Click runs OnClick
+  -- edit boxes, buttons and check buttons: their text, focus, check, enabled and highlight recorded; Click runs OnClick
   f.SetText = function(self, s) self.text = s end
   f.GetText = function(self) return self.text end
   f.Insert = function(self, s) self.text = (self.text or "") .. s end
@@ -128,12 +128,21 @@ CreateFrame = function(kind, name)
   f.SetChecked = function(self, on) self.checked = on and true or false end
   f.GetChecked = function(self) return self.checked end
   f.Click = function(self) local fn = rawget(self, "OnClick"); if fn then fn(self, "LeftButton") end end
-  -- font strings measuring their text: 6 px per visible character, 14 px per line
-  f.CreateFontString = function()
+  f.SetEnabled = function(self, on) self.enabled = on and true or false end
+  f.LockHighlight = function(self) self.locked = true end
+  f.UnlockHighlight = function(self) self.locked = false end
+  -- font strings measuring their text: 6 px per visible character, 14 px per line; recorded in fontStrings
+  -- with their parent
+  f.CreateFontString = function(self)
     local fs = stub("fontstring")
+    rawset(fs, "parent", self)
+    fontStrings[#fontStrings + 1] = fs
     fs.SetText = function(self, s) self.text = s end
+    fs.Show = function(self) self.shown = true end
+    fs.Hide = function(self) self.shown = false end
+    fs.IsShown = function(self) return rawget(self, "shown") ~= false end
     local function lines(self)
-      local visible = (self.text or ""):gsub("|T[^|]*|t", "xx"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+      local visible = (rawget(self, "text") or ""):gsub("|T[^|]*|t", "xx"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
       local t = {}
       for l in (visible .. "\n"):gmatch("(.-)\n") do t[#t + 1] = l end
       return t
@@ -143,7 +152,18 @@ CreateFrame = function(kind, name)
       for _, l in ipairs(lines(self)) do w = math.max(w, utf8 and utf8.len(l) or #l) end
       return w * 6
     end
-    fs.GetStringHeight = function(self) return #lines(self) * 14 end
+    -- a width set (and word wrap not turned off) wraps each line at it, as the game does
+    fs.SetWidth = function(self, w) self.width = w end
+    fs.SetWordWrap = function(self, on) self.wrap = on end
+    fs.GetStringHeight = function(self)
+      local n = 0
+      for _, l in ipairs(lines(self)) do
+        local w = (utf8 and utf8.len(l) or #l) * 6
+        local width, wrap = rawget(self, "width"), rawget(self, "wrap")
+        n = n + ((width and wrap ~= false) and math.max(1, math.ceil(w / width)) or 1)
+      end
+      return n * 14
+    end
     return fs
   end
   local events = {}
