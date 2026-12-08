@@ -53,6 +53,8 @@ const toLua = (v) => (Array.isArray(v) ? `{${v.map(toLua).join(',')}}`
   : v && typeof v === 'object' ? `{${Object.entries(v).map(([k, x]) => `[${/^\d+$/.test(k) ? k : JSON.stringify(k)}]=${toLua(x)}`).join(',')}}`
     : JSON.stringify(v));
 const GLOBALS = `MERGE_CASES = ${toLua(JSON.parse(readFileSync('merge-cases.json', 'utf8')))}`
+  // the Comparisons of a real save (npm run fixture writes the file as a field of the save, not a chunk)
+  + `\nREAL_COMPARISONS = ({${readFileSync('fixtures/comparisons.lua', 'utf8')}}).comparisons`
   // and the addon's files, in the order of its .toc (loadAddon() in doubles.lua)
   + `\nADDON_FILES = ${toLua(readFileSync('../src/VepIndustriesMarket.toc', 'utf8').split(/\r?\n/)
     .filter((l) => /^[^#].*\.lua$/.test(l.trim())).map((l) => l.trim().replace(/\\/g, '/')))}`;

@@ -96,3 +96,20 @@ _Code_: `saturated` (seuil `SATURATED_DAYS`)
 Nombre de jours d'historique pris en compte pour la tendance (7 par défaut).
 _Avoid_: Période, range
 _Code_: `WINDOW`
+
+## Alertes
+
+**Alerte**:
+Condition nommée par le joueur, vérifiée après chacun de ses Scans complets et après chaque Comparaison reçue d'un ami et gardée : l'addon le prévient (message dans le chat, bandeau à l'écran, son) quand elle devient vraie, une seule fois, puis se réarme quand elle est de nouveau évaluée fausse. Une Condition qui ne peut pas être évaluée (données trop vieilles, objet pas en vente) ne déclenche ni ne réarme. Communes à tous les personnages du compte.
+_Avoid_: Notification, alarme, trigger
+_Code_: `alert` (`src/Alerts.lua`, `VepIndustriesMarketDB.alerts`, `fired`)
+
+**Condition**:
+Texte qui compare une valeur d'un objet (`prix` : Prix minimum, `stock` : Stock), lue sur son Dernier relevé, à un nombre ou à un montant en or écrit comme en jeu (`7g50`, `70s`, `1g20s5c`, ou `po`/`pa`/`pc`). L'objet est désigné par un shift-clic (lien) ou par son nom anglais exact entre crochets, gardé sous forme d'itemID (`[7080].prix > 7g50`).
+_Avoid_: Règle, filtre, critère
+_Code_: `condition` (`Alerts.Parse`, `Alerts.Evaluate`)
+
+**Dernier relevé**:
+Pour un objet, le plus récent entre le Scan complet stocké et les Comparaisons gardées de la faction du joueur (son prix minimum et son stock à la fin de la Comparaison) ; un relevé qui ne liste pas l'objet dit qu'il n'est pas en vente. Trop vieux au-delà de 24 h : une Alerte qui en dépend ne se déclenche pas (« données trop vieilles »).
+_Avoid_: Dernier scan, dernier prix, cours
+_Code_: `Market.LastReading`

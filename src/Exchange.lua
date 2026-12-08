@@ -159,6 +159,8 @@ local function handle(from, kind, key, text)
         if c and c.start and M.Id(c) == key then
             GM.Run("exchange", function()
                 if not M.Receive(c, time()) then return end
+                -- another auction house's (Neutral) changes no Dernier relevé
+                if c.faction == UnitFactionGroup("player") then GM.Alerts.Check(time()) end
                 if not settled then C_Timer.After(SETTLE, settle) end
                 settled = GetTime() + SETTLE
             end)

@@ -95,6 +95,7 @@ local function ingest(n, get)
             UnitFactionGroup("player"), UnitName("player"))
         if compared == nil then return GM.Say("Scan complet vide : ignoré.") end
         GM.Say(outcome(compared, reason, seconds))
+        GM.Alerts.Check(time())
         if compared then GM.Exchange.Announce() end
     end)
 end
