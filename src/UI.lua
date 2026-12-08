@@ -421,15 +421,20 @@ local STATE = {
     [false] = { "fausse", TEXT.neutral },
     stale = { "données trop vieilles", TEXT.bad },
     missing = { "pas en vente", TEXT.bad },
+    unreliable = { "données insuffisantes", TEXT.bad },
 }
 local BANNER_SECONDS = 8
 
--- one value of Alerts.Evaluate as the player reads it: an amount in coins (signed), units, or a number with a comma
+-- one value of Alerts.Evaluate as the player reads it: an amount in coins (signed), units, estimated sales per day, a
+-- trend in %, a verdict, or a number with a comma
 local function alertValue(v)
     local x = v.value
     if x == nil then return "?" end
+    if v.kind == "verdict" then return LABEL[x] or tostring(x) end
     if v.kind == "money" then return (x < 0 and "-" or "") .. money(math.abs(x)) end
     if v.kind == "count" then return string.format("%d", math.floor(x + 0.5)) end
+    if v.kind == "perDay" and x >= 0 then return perDayText(x) .. "/jour" end
+    if v.kind == "percent" then return string.format("%+d %%", math.floor(x + 0.5)) end
     return (string.format("%.2f", x):gsub("%.?0+$", ""):gsub("%.", ","))
 end
 function GM.AlertValues(values)

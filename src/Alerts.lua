@@ -11,11 +11,24 @@ local A = GM.Alerts
 -- a Dernier relevé older than this is too old to act on (state "stale")
 A.MAX_AGE = 86400
 
--- value of an item -> kind of number it gives (UI.lua formats each kind)
-local FIELDS = { prix = "money", stock = "count" }
-local FIELD_LIST, FIELD_HINT = "prix ou stock", "« .prix » ou « .stock »"
+-- value of an item -> kind of number it gives (UI.lua formats each kind): prix and stock from the Dernier relevé,
+-- the others from Market.Report
+local FIELDS = { prix = "money", stock = "count", ventes = "perDay", verdict = "verdict", tendance = "percent",
+    valeur = "money" }
+local FIELD_LIST = "prix, stock, ventes, verdict, tendance ou valeur"
 -- copper per unit of an amount: 7g50, 70s, 1g20s5c, 15po
 local MONEY = { g = 10000, po = 10000, s = 100, pa = 100, c = 1, pc = 1 }
+-- words: ET / OU, and the verdicts (accents dropped, any case)
+local WORDS = { et = { "and" }, ou = { "or" }, demande = { "verdict", "demand" }, stable = { "verdict", "stable" },
+    sature = { "verdict", "saturated" } }
+-- symbols -> token kind and operator; the longest first (<= before <)
+local SYMBOLS = {
+    { "<=", "cmp", "<=" }, { ">=", "cmp", ">=" }, { "≤", "cmp", "<=" }, { "≥", "cmp", ">=" },
+    { "<", "cmp", "<" }, { ">", "cmp", ">" }, { "=", "cmp", "=" },
+    { "+", "add", "+" }, { "-", "add", "-" }, { "*", "mul", "*" }, { "/", "mul", "/" }, { "×", "mul", "*" },
+    { "÷", "mul", "/" }, { "(", "open" }, { ")", "close" },
+}
+local VERDICT_HINT = "Demande, Stable ou Saturé"
 
 -- position, in characters from 1, of byte `i` of `s` (accents take two bytes)
 local function charPos(s, i)
@@ -60,8 +73,11 @@ local function number(s, i)
     end
 end
 
--- tokens of Condition `s`: { kind = "item" (id, field, from, to: its reference's bytes), "num" (value, money),
--- "cmp" (value), at = first byte }
+-- a word without accents nor capitals: "Saturé" -> "sature"
+local function plain(w) return (w:lower():gsub("\195[\168-\171\136-\139]", "e")) end
+
+-- tokens of Condition `s`, each { kind, at = first byte }: "item" (id, field, from, to: its reference's bytes),
+-- "num" (value, money), "verdict" (value), "and", "or", "cmp" / "add" / "mul" (op), "open", "close"
 local function tokenize(s)
     local toks, i = {}, 1
     while true do
@@ -77,69 +93,165 @@ local function tokenize(s)
             id, b = tonumber(name) or resolve(name), i + #name + 1
             if not id then fail(s, i, "objet inconnu : fais un shift-clic dessus") end
         end
+        local word = not b and s:match("^[%a\128-\255]+", i)
         if b then
             t.kind, t.id, t.from, t.to = "item", tonumber(id), i, b
             local dot, field = s:match("^(%s*%.%s*)([%a\128-\255]*)", b + 1)
-            if not dot then fail(s, b + 1, FIELD_HINT .. " attendu après l'objet") end
-            t.field = field:lower()
+            if not dot then fail(s, b + 1, "« .prix », « .stock »... attendu après l'objet") end
+            t.field = plain(field)
             if not FIELDS[t.field] then fail(s, b + 1 + #dot, "valeur inconnue « " .. field .. " » : " .. FIELD_LIST) end
             i = b + 1 + #dot + #field
         elseif c:match("%d") then
             t.kind = "num"
             t.value, t.money, i = number(s, i)
-        elseif c == "<" or c == ">" then
-            t.kind, t.value, i = "cmp", c, i + 1
+        elseif word and WORDS[plain(word)] then
+            local w = WORDS[plain(word)]
+            t.kind, t.value, i = w[1], w[2], i + #word
         else
-            fail(s, i, "caractère inattendu « " .. (s:match("^[\194-\244][\128-\191]+", i) or c) .. " »")
+            for _, sym in ipairs(SYMBOLS) do
+                if s:sub(i, i + #sym[1] - 1) == sym[1] then
+                    t.kind, t.op, i = sym[2], sym[3], i + #sym[1]
+                    break
+                end
+            end
+            if not t.kind then
+                fail(s, i, "caractère inattendu « " .. (word or s:match("^[\194-\244][\128-\191]+", i) or c) .. " »")
+            end
         end
         toks[#toks + 1] = t
     end
 end
 
+-- kind of `a op b`: an amount stays one (× a number, ± an amount, ÷ a number), an amount ÷ an amount is a ratio
+local function combine(op, ka, kb)
+    if op == "+" or op == "-" then
+        if ka == kb then return ka end
+        return (ka == "money" or kb == "money") and "money" or "number"
+    elseif op == "*" then
+        if ka == "money" or kb == "money" then return "money" end
+        return ka == "number" and kb or kb == "number" and ka or "number"
+    end
+    if kb == "number" then return ka end
+    return ka ~= kb and ka == "money" and "money" or "number"
+end
+
+-- Condition `s` -> tree, tokens. Tree: { op = "or" / "and", a, b }, { op = "cmp", cmp, a, b }, { op = "+" / "-" /
+-- "*" / "/", a, b, kind }, { op = "neg", a, kind }, { op = "ref", id, field, kind }, { op = "num" / "verdict", value,
+-- kind }. Errors: see fail.
+local function grammar(s)
+    local toks, p, refs = tokenize(s), 1, 0
+    local function at() return toks[p] and toks[p].at or #s + 1 end
+    local function is(kind) return toks[p] ~= nil and toks[p].kind == kind end
+    local expr, cond
+    local function primary()
+        local t = toks[p]
+        if not t then fail(s, #s + 1, "objet ou nombre attendu") end
+        p = p + 1
+        if t.kind == "item" then
+            refs = refs + 1
+            return { op = "ref", id = t.id, field = t.field, kind = FIELDS[t.field] }
+        elseif t.kind == "num" then
+            return { op = "num", value = t.value, kind = t.money and "money" or "number" }
+        elseif t.kind == "verdict" then
+            return { op = "verdict", value = t.value, kind = "verdict" }
+        elseif t.kind == "open" then
+            local e = expr()
+            if not is("close") then fail(s, at(), "« ) » attendue") end
+            p = p + 1
+            return e
+        elseif t.kind == "add" and t.op == "-" then
+            local e = primary()
+            if e.kind == "verdict" then fail(s, t.at, "un verdict ne se calcule pas") end
+            return { op = "neg", a = e, kind = e.kind }
+        end
+        fail(s, t.at, "objet ou nombre attendu")
+    end
+    -- a chain of operators of token kind `kind` over operands read by `operand`
+    local function chain(kind, operand)
+        local a = operand()
+        while is(kind) do
+            local t = toks[p]
+            p = p + 1
+            local b = operand()
+            if a.kind == "verdict" or b.kind == "verdict" then
+                fail(s, t.at, "un verdict ne se calcule pas : compare-le avec = à " .. VERDICT_HINT)
+            end
+            a = { op = t.op, a = a, b = b, kind = combine(t.op, a.kind, b.kind) }
+        end
+        return a
+    end
+    local function term() return chain("mul", primary) end
+    function expr() return chain("add", term) end
+    local function comparison()
+        local a = expr()
+        local t = toks[p]
+        if not (t and t.kind == "cmp") then fail(s, at(), "comparaison attendue : <, >, <=, >= ou =") end
+        p = p + 1
+        local b = expr()
+        if (a.kind == "verdict") ~= (b.kind == "verdict") then
+            fail(s, t.at, "un verdict se compare à " .. VERDICT_HINT)
+        elseif a.kind == "verdict" and t.op ~= "=" then
+            fail(s, t.at, "le verdict se compare seulement avec =")
+        end
+        return { op = "cmp", cmp = t.op, a = a, b = b }
+    end
+    -- a comparison, or a Condition in parentheses: tried first when "(" opens it, the error reached furthest kept
+    local function atom()
+        if not is("open") then return comparison() end
+        local start = p
+        local okGroup, group = pcall(function()
+            p = p + 1
+            local c = cond()
+            if not is("close") then fail(s, at(), "« ) » attendue") end
+            p = p + 1
+            if is("cmp") or is("add") or is("mul") then fail(s, at(), "Condition entre parenthèses") end
+            return c
+        end)
+        if okGroup then return group end
+        if type(group) ~= "table" then error(group, 0) end
+        p = start
+        local okCmp, cmp = pcall(comparison)
+        if okCmp then return cmp end
+        if type(cmp) ~= "table" then error(cmp, 0) end
+        error(cmp.pos >= group.pos and cmp or group, 0)
+    end
+    local function both(kind, operand)
+        local a = operand()
+        while is(kind) do
+            p = p + 1
+            a = { op = kind, a = a, b = operand() }
+        end
+        return a
+    end
+    local function conj() return both("and", atom) end
+    function cond() return both("or", conj) end
+    local tree = cond()
+    if toks[p] then fail(s, toks[p].at, "texte en trop") end
+    if refs == 0 then fail(s, 1, "aucun objet dans la Condition") end
+    return tree, toks
+end
+
 local parsed = {} -- [canonical text] = condition: stored texts hold item IDs only, so parse the same every time
 
--- Condition `text` -> { op = "cmp", cmp, a, b, text (canonical: item IDs) } with operands { op = "ref", id, field,
--- kind } or { op = "num", value, kind }; nil, error message with its position (in characters), position otherwise.
+-- Condition `text` -> its tree (see grammar) with .text (canonical: item IDs); nil, error message with its position
+-- (in characters), position otherwise. ET binds tighter than OU; * and / tighter than + and -.
 function A.Parse(text)
     if type(text) ~= "string" then return nil, "Condition vide", 1 end
     if parsed[text] then return parsed[text] end
-    local ok, res = pcall(function()
-        local s = text
-        local toks, p, refs = tokenize(s), 1, 0
-        local function operand()
-            local t = toks[p]
-            if not t or (t.kind ~= "item" and t.kind ~= "num") then
-                fail(s, t and t.at or #s + 1, "objet ou nombre attendu")
-            end
-            p = p + 1
-            if t.kind == "item" then
-                refs = refs + 1
-                return { op = "ref", id = t.id, field = t.field, kind = FIELDS[t.field] }
-            end
-            return { op = "num", value = t.value, kind = t.money and "money" or "number" }
-        end
-        local a = operand()
-        local t = toks[p]
-        if not t or t.kind ~= "cmp" then fail(s, t and t.at or #s + 1, "comparaison attendue : < ou >") end
-        p = p + 1
-        local cond = { op = "cmp", cmp = t.value, a = a, b = operand() }
-        if toks[p] then fail(s, toks[p].at, "texte en trop") end
-        if refs == 0 then fail(s, 1, "aucun objet dans la Condition") end
-        -- canonical text: each item reference as [itemID]
-        local out, from = {}, 1
-        for _, k in ipairs(toks) do
-            if k.kind == "item" then
-                out[#out + 1] = s:sub(from, k.from - 1) .. "[" .. k.id .. "]"
-                from = k.to + 1
-            end
-        end
-        cond.text = table.concat(out) .. s:sub(from)
-        return cond
-    end)
+    local ok, res, toks = pcall(grammar, text)
     if not ok then
         if type(res) == "table" then return nil, res.msg, res.pos end
         error(res, 0)
     end
+    -- canonical text: each item reference as [itemID]
+    local out, from = {}, 1
+    for _, k in ipairs(toks) do
+        if k.kind == "item" then
+            out[#out + 1] = text:sub(from, k.from - 1) .. "[" .. k.id .. "]"
+            from = k.to + 1
+        end
+    end
+    res.text = table.concat(out) .. text:sub(from)
     parsed[res.text] = res
     return res
 end
@@ -157,48 +269,103 @@ function A.Display(text, links)
     end))
 end
 
--- what one evaluation reads, cached: Dernier relevé per item, flags of the values read
+-- what one evaluation reads, cached: Dernier relevé and Market.Report per item
 local function context(now)
     local faction = UnitFactionGroup and UnitFactionGroup("player")
-    local readings = {}
+    local readings, reports = {}, {}
     local ctx = { now = now }
     function ctx.reading(id)
         if readings[id] == nil then readings[id] = M.LastReading(id, faction) or false end
         return readings[id] or nil
     end
+    function ctx.report(id)
+        reports[id] = reports[id] or M.Report(id)
+        return reports[id]
+    end
     return ctx
 end
 
--- value of operand `node`: number (nil when the data lacks it), its kind; marks ctx.stale / ctx.missing
-local function value(node, ctx)
-    if node.op == "num" then return node.value, node.kind end
-    local r = ctx.reading(node.id)
-    if not r or r.time < ctx.now - A.MAX_AGE then ctx.stale = true end
-    if not r then return nil, node.kind end
-    if node.field == "prix" then
-        if not r.price then ctx.missing = true end
-        return r.price, node.kind
+-- value of item `id`'s field from Market.Report; marks ctx.unreliable when not reliable (or absent)
+local function reported(ctx, id, field)
+    local r = ctx.report(id)
+    local v
+    if field == "tendance" then
+        v = r.trend.price and math.floor(r.trend.price * 10000 + 0.5) / 100 -- in %, to the hundredth
+    else
+        if field == "ventes" then v = r.estimatedSalesPerDay
+        elseif field == "valeur" then v = r.goldPerDay
+        elseif r.verdict ~= "none" then v = r.verdict end
+        if r.confidence ~= "high" then ctx.unreliable = true end
     end
-    return r.stock, node.kind
+    if v == nil then ctx.unreliable = true end
+    return v
 end
 
+local ARITH = {
+    ["+"] = function(a, b) return a + b end,
+    ["-"] = function(a, b) return a - b end,
+    ["*"] = function(a, b) return a * b end,
+    ["/"] = function(a, b) return a / b end,
+}
 local COMPARE = {
     ["<"] = function(a, b) return a < b end,
     [">"] = function(a, b) return a > b end,
+    ["<="] = function(a, b) return a <= b end,
+    [">="] = function(a, b) return a >= b end,
+    ["="] = function(a, b) return a == b end,
 }
 
+-- value of expression `node` (nil when the data lacks it); marks ctx.stale / ctx.missing / ctx.unreliable
+local function value(node, ctx)
+    local op = node.op
+    if op == "num" or op == "verdict" then return node.value end
+    if op == "neg" then
+        local a = value(node.a, ctx)
+        return a and -a
+    end
+    if ARITH[op] then
+        local a, b = value(node.a, ctx), value(node.b, ctx)
+        return a and b and ARITH[op](a, b)
+    end
+    local r = ctx.reading(node.id)
+    if not r or r.time < ctx.now - A.MAX_AGE then ctx.stale = true end
+    if node.field == "prix" then
+        if r and not r.price then ctx.missing = true end
+        return r and r.price
+    elseif node.field == "stock" then
+        return r and r.stock
+    end
+    return reported(ctx, node.id, node.field)
+end
+
+-- truth of Condition node `node` (nil when a value is lacking); each comparison adds to `shown` { value, kind } of
+-- its side that is not a plain number or verdict (the left one when both are not)
+local function test(node, ctx, shown)
+    if node.op == "and" or node.op == "or" then
+        local a, b = test(node.a, ctx, shown), test(node.b, ctx, shown)
+        if a == nil or b == nil then return nil end
+        if node.op == "and" then return a and b end
+        return a or b
+    end
+    local a, b = value(node.a, ctx), value(node.b, ctx)
+    local constant = node.a.op == "num" or node.a.op == "verdict"
+    shown[#shown + 1] = constant and { value = b, kind = node.b.kind } or { value = a, kind = node.a.kind }
+    if a == nil or b == nil then return nil end
+    return COMPARE[node.cmp](a, b)
+end
+
 -- Condition `cond` (A.Parse) at time `now`: state, values. state: true or false; "stale" when an item's Dernier relevé
--- is older than A.MAX_AGE or missing; "missing" when an item it reads the price of has none in sale. values: per
--- comparison, { value, kind } of its side that is not a plain number (the left one when both are not).
+-- is older than A.MAX_AGE or missing; "missing" when an item it reads the price of has none in sale; "unreliable"
+-- when it reads estimated sales, a verdict or gold sold per day that are not reliable (or a trend the history lacks).
+-- values: per comparison, in order, { value, kind } of its side that is not a plain number (see test).
 function A.Evaluate(cond, now, ctx)
     ctx = ctx or context(now)
-    ctx.stale, ctx.missing = nil, nil
-    local a, ka = value(cond.a, ctx)
-    local b, kb = value(cond.b, ctx)
-    local shown = cond.a.op == "num" and { value = b, kind = kb } or { value = a, kind = ka }
-    local result = a ~= nil and b ~= nil and COMPARE[cond.cmp](a, b)
-    local state = ctx.stale and "stale" or ctx.missing and "missing" or result
-    return state, { shown }
+    ctx.stale, ctx.missing, ctx.unreliable = nil, nil, nil
+    local shown = {}
+    local result = test(cond, ctx, shown)
+    local state = ctx.stale and "stale" or ctx.missing and "missing" or ctx.unreliable and "unreliable"
+        or result == true
+    return state, shown
 end
 
 local function list()
@@ -259,7 +426,7 @@ end
 A.Notify = function() end
 
 -- evaluates every active Alerte at time `now`: those turning true while not fired fire (A.Notify, once for all), those
--- evaluated false are armed again; "stale" and "missing" change nothing. Returns the list notified.
+-- evaluated false are armed again; "stale", "missing" and "unreliable" change nothing. Returns the list notified.
 function A.Check(now)
     local fired, ctx = {}, context(now)
     for _, a in ipairs(A.List()) do

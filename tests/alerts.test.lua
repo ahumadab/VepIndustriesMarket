@@ -1,6 +1,8 @@
 -- Alertes (Alerts.lua, #67): Conditions parsed; evaluated on the Dernier relevé of real full scans and of a real
 -- Comparison received; fired once through a fake notifier after a full scan (Capture.lua) and a Comparison received
 -- in game (Exchange.lua); /vim alerte, /vim alertes, /vim alerte suppr.
+dofile("fixtures/realdata.lua")
+dofile("fixtures/fullscan.lua")
 dofile("fixtures/fullscan-1121-2023.lua")
 dofile("fixtures/fullscan-1121-2039.lua")
 -- the game's item cache: English names of the items the tests type
@@ -44,14 +46,14 @@ local _, money = amount("12c")
 ok(n == 12 and kind == "number" and money == "money", "analyse : nombre seul, montant marque comme tel")
 local function err(text) local c, msg, pos = A.Parse(text) return not c and msg .. " @" .. pos or "accepte" end
 ok(err("[Silk Cloth].prix >") == "objet ou nombre attendu (position 20) @20", "erreur : valeur manquante en fin " .. err("[Silk Cloth].prix >"))
-ok(err("[Silk Cloth]prix > 1") == "« .prix » ou « .stock » attendu après l'objet (position 13) @13",
+ok(err("[Silk Cloth]prix > 1") == "« .prix », « .stock »... attendu après l'objet (position 13) @13",
   "erreur : valeur de l'objet manquante " .. err("[Silk Cloth]prix > 1"))
-ok(err("[Silk Cloth].cours > 1") == "valeur inconnue « cours » : prix ou stock (position 14) @14",
+ok(err("[Silk Cloth].cours > 1") == "valeur inconnue « cours » : prix, stock, ventes, verdict, tendance ou valeur (position 14) @14",
   "erreur : valeur inconnue " .. err("[Silk Cloth].cours > 1"))
 ok(err("[Felcloth].prix > 1") == "objet inconnu : fais un shift-clic dessus (position 1) @1",
   "erreur : objet absent du cache refuse " .. err("[Felcloth].prix > 1"))
 ok(err("[Silk Cloth.prix > 1") == "« ] » manquant (position 1) @1", "erreur : crochet non ferme")
-ok(err("[Silk Cloth].prix 1s") == "comparaison attendue : < ou > (position 19) @19", "erreur : comparaison manquante")
+ok(err("[Silk Cloth].prix 1s") == "comparaison attendue : <, >, <=, >= ou = (position 19) @19", "erreur : comparaison manquante")
 ok(err("[Silk Cloth].prix > 1s 2") == "texte en trop (position 24) @24", "erreur : texte en trop")
 ok(err("[Silk Cloth].prix > 1s2g") == "montant mal écrit : po, puis pa, puis pc (position 23) @23",
   "erreur : montant dans le desordre " .. err("[Silk Cloth].prix > 1s2g"))
@@ -222,3 +224,118 @@ ok(okNotify and banner and banner:IsShown() and sounds[#sounds] == 8959 and #sai
   "notificateur de l'UI : ligne dans le chat, bandeau affiche, son " .. tostring(e2) .. " " .. lastSaid())
 for k = first, #timers do timers[k]() end
 ok(not banner:IsShown(), "bandeau masque apres quelques secondes")
+
+---------------------------------------------------------------- formulas (#69): values of Market.Report, operators
+VepIndustriesMarketDB = {}
+local NOW = time()
+-- a trend of +15 % in the history (Auctionator days 2515 -> 2516)
+FAKE["900001"] = { { rawDay = "2515", minSeen = 100, available = 100 }, { rawDay = "2516", minSeen = 115, available = 100 } }
+M.Ingest({ [14136] = { tier(300000, 1, 2, 3) }, [7080] = { tier(40000, 1, 20, 3) }, [4306] = { tier(100, 1, 50, 3) },
+  [900001] = { tier(115, 1, 3, 3) } }, NOW - 3600, "PvE", "Horde", "Boris")
+-- state, value and kind of the first comparison of `text`, or the parse error
+local function first(text, now)
+  local c, msg = A.Parse(text)
+  if not c then return msg end
+  local s1, v = A.Evaluate(c, now or NOW)
+  return s1, v[1].value, v[1].kind
+end
+local function is(text, state1, value1)
+  local s1, v1 = first(text)
+  return s1 == state1 and v1 == value1
+end
+ok(is("[4306].prix + 2 * 3 > 0", true, 106) and is("([4306].prix + 2) * 3 > 0", true, 306)
+  and is("[4306].prix - 10 - 20 > 0", true, 70) and is("[4306].prix / 4 / 5 > 0", true, 5)
+  and is("(([4306].prix)) > 0", true, 100), "formules : priorites, gauche a droite, parentheses")
+ok(is("[4306].prix × 2 ÷ 4 ≥ 50", true, 50) and is("[4306].prix × 2 ÷ 4 ≤ 49", false, 50) and is("-[4306].prix < 0", true, -100),
+  "formules : operateurs unicode × ÷ ≤ ≥, moins unaire")
+ok(is("[4306].stock = 50", true, 50) and is("[4306].stock >= 51", false, 50) and is("[4306].stock <= 50", true, 50)
+  and is("[4306].stock >= 50", true, 50) and is("49 < [4306].stock", true, 50), "formules : comparaisons < > <= >= =")
+ok(first("[4306].stock > 1 OU [4306].stock > 100 ET [4306].stock > 100") == true
+  and first("([4306].stock > 1 ou [4306].stock > 100) Et [4306].stock > 100") == false
+  and first("[4306].stock > 1 et [4306].prix > 1") == true and first("[4306].stock > 100 oU [4306].prix > 1") == true,
+  "formules : ET prioritaire sur OU, parentheses, insensibles a la casse")
+local _, all = A.Evaluate(A.Parse("[4306].stock > 1 ET [4306].prix < 2s OU 3 < [7080].stock"), NOW)
+ok(#all == 3 and all[1].value == 50 and all[2].value == 100 and all[2].kind == "money" and all[3].value == 20,
+  "formules : une valeur par comparaison, dans l'ordre")
+local function where(text) local c, msg, pos = A.Parse(text) return not c and msg .. " @" .. pos or "accepte" end
+ok(where("[4306].verdict < Demande") == "le verdict se compare seulement avec = (position 16) @16"
+  and where("[4306].verdict = 3") == "un verdict se compare à Demande, Stable ou Saturé (position 16) @16"
+  and where("[4306].verdict + 1 = 2") == "un verdict ne se calcule pas : compare-le avec = à Demande, Stable ou Saturé (position 16) @16"
+  and where("[4306].prix > Stable") == "un verdict se compare à Demande, Stable ou Saturé (position 13) @13",
+  "formules : verdict compare avec autre chose que = ou calcule refuse " .. where("[4306].verdict < Demande"))
+ok(where("[4306].verdict = Saturé") == "accepte" and where("demande = [4306].verdict") == "accepte"
+  and where("[4306].verdict = SATURE ET [4306].prix > 1") == "accepte", "formules : verdict = Demande / Stable / Saturé")
+ok(where("([4306].prix > 1") == "« ) » attendue (position 17) @17" and where("[4306].prix > 1 ET") == "objet ou nombre attendu (position 19) @19"
+  and where("[4306].prix > 1 ET ET") == "objet ou nombre attendu (position 20) @20"
+  and where("[4306].prix ** 2 > 1") == "objet ou nombre attendu (position 14) @14",
+  "formules : erreurs avec position " .. where("([4306].prix > 1"))
+-- the example of the spec, on known Dernier relevés: Robe 30g, Essence of Water 4g
+local ROBE = "[Robe of Winter Night].prix * 0.95 - 4 * [Essence of Water].prix - 15g < 0"
+local robe = A.Parse(ROBE)
+local rs, rv = A.Evaluate(robe, NOW)
+ok(robe.text == "[14136].prix * 0.95 - 4 * [7080].prix - 15g < 0" and rs == true and rv[1].value == -25000
+  and rv[1].kind == "money", "exemple robe / essences : 30g x 0,95 - 4 x 4g - 15g = -2g50 < 0 " .. tostring(rv[1].value))
+-- the trend of the history, in %
+ok(is("[900001].tendance = 15", true, 15), "tendance en % : +15 % -> 15 " .. tostring(select(2, first("[900001].tendance = 15"))))
+local ts = first("[7080].tendance > 0")
+local vs1 = first("[7080].verdict = Stable")
+local ves = first("[7080].ventes > 0")
+ok(ts == "unreliable" and vs1 == "unreliable" and ves == "unreliable",
+  "sans historique ni ventes estimees : tendance, verdict, ventes -> donnees insuffisantes")
+-- /vim alertes: the formula's value in gold when an amount
+VepIndustriesMarketDB.alerts = nil
+A.Add("Robe pas rentable", ROBE)
+A.Add("Essences", "[Essence of Water].prix > 3g ET [Essence of Water].stock > 10")
+before = #said
+vim("alertes")
+listed = table.concat(said, "\n", before + 1)
+ok(listed:find("[Robe of Winter Night].prix * 0.95 - 4 * [Essence of Water].prix - 15g < 0 — ", 1, true)
+  and listed:find("vraie|r, -2|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 50|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t", 1, true)
+  and listed:find("vraie|r, 4|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t · 20", 1, true),
+  "/vim alertes : valeur de la formule en or, une valeur par comparaison\n" .. listed)
+-- the essences dearer: the formula turns positive, false
+M.Ingest({ [14136] = { tier(300000, 1, 2, 3) }, [7080] = { tier(30000, 1, 20, 3) } }, NOW - 1800, "PvE", "Horde", "Boris")
+rs, rv = A.Evaluate(robe, NOW)
+ok(rs == false and rv[1].value == 15000, "exemple robe / essences : Essence a 3g -> +1g50, fausse")
+
+-- ventes, verdict, tendance, valeur on real full scans replayed (as in ui.test.lua): equal to Market.Report's. Soul
+-- Dust (11083): 863 sold over the real pair, an Auctionator history
+VepIndustriesMarketDB = {}
+notified = {}
+local function dayAt(day, sec) return DAY0 + day * 86400 + sec end
+local function pair(day)
+  M.Ingest(rowsToScan(FULLSCAN), dayAt(day, 72000), "PvE", "Horde", "Boris")
+  M.Ingest(rowsToScan(FULLSCAN_1121_2023), dayAt(day, 75600), "PvE", "Horde", "Boris")
+end
+pair(TODAY - 3)
+local soon = dayAt(TODAY - 3, 75600) + 60
+local low = M.Report(11083)
+local us, uv = first("[11083].ventes > 0", soon)
+ok(low.confidence == "low" and low.estimatedSalesPerDay and us == "unreliable" and uv == low.estimatedSalesPerDay,
+  "ventes estimees sur un seul jour (non fiables) : donnees insuffisantes, valeur montree " .. tostring(us))
+ok(first("[11083].valeur > 0", soon) == "unreliable" and first("[11083].verdict = Stable", soon) == "unreliable"
+  and first("[11083].prix > 0 ET [11083].ventes > 0", soon) == "unreliable",
+  "valeur et verdict non fiables, et toute Condition qui s'en sert : donnees insuffisantes")
+A.Add("Soul Dust vendue", "[11083].ventes > 0")
+A.Add("Soul Dust invendue", "[11083].ventes < 0")
+VepIndustriesMarketDB.alerts[1].fired = true
+A.Check(soon)
+ok(#notified == 0 and VepIndustriesMarketDB.alerts[1].fired == true and VepIndustriesMarketDB.alerts[2].fired == false,
+  "donnees insuffisantes : ni declenchee ni rearmee")
+pair(TODAY - 1)
+local r = M.Report(11083)
+local LABELS = { demand = "Demande", stable = "Stable", saturated = "Saturé" }
+local vs, vv = first("[11083].ventes > 0")
+local gs, gv, gk = first("[11083].valeur > 0")
+local ds, dv = first("[11083].verdict = " .. LABELS[r.verdict])
+local ts2, tv = first("[11083].tendance > -1000")
+ok(r.confidence == "high" and vs == true and vv == r.estimatedSalesPerDay and gs == true and gv == r.goldPerDay
+  and gk == "money" and ds == true and dv == r.verdict and ts2 == true
+  and tv == math.floor(r.trend.price * 10000 + 0.5) / 100,
+  string.format("ventes fiables : ventes %s, valeur %s, verdict %s, tendance %s egales a Market.Report", tostring(vv),
+    tostring(gv), tostring(dv), tostring(tv)))
+local other = r.verdict == "demand" and "Stable" or "Demande"
+ok(first("[11083].verdict = " .. other) == false, "verdict different : fausse")
+A.Check(NOW)
+ok(#notified == 0 and VepIndustriesMarketDB.alerts[1].fired == true and VepIndustriesMarketDB.alerts[2].fired == false,
+  "ventes fiables : deja declenchee, pas de nouvelle notification")

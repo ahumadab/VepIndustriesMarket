@@ -100,12 +100,12 @@ _Code_: `WINDOW`
 ## Alertes
 
 **Alerte**:
-Condition nommée par le joueur, vérifiée après chacun de ses Scans complets et après chaque Comparaison reçue d'un ami et gardée : l'addon le prévient (message dans le chat, bandeau à l'écran, son) quand elle devient vraie, une seule fois, puis se réarme quand elle est de nouveau évaluée fausse. Une Condition qui ne peut pas être évaluée (données trop vieilles, objet pas en vente) ne déclenche ni ne réarme. Communes à tous les personnages du compte.
+Condition nommée par le joueur, vérifiée après chacun de ses Scans complets et après chaque Comparaison reçue d'un ami et gardée : l'addon le prévient (message dans le chat, bandeau à l'écran, son) quand elle devient vraie, une seule fois, puis se réarme quand elle est de nouveau évaluée fausse. Une Condition qui ne peut pas être évaluée (données trop vieilles ou insuffisantes, objet pas en vente) ne déclenche ni ne réarme. Communes à tous les personnages du compte.
 _Avoid_: Notification, alarme, trigger
 _Code_: `alert` (`src/Alerts.lua`, `VepIndustriesMarketDB.alerts`, `fired`)
 
 **Condition**:
-Texte qui compare une valeur d'un objet (`prix` : Prix minimum, `stock` : Stock), lue sur son Dernier relevé, à un nombre ou à un montant en or écrit comme en jeu (`7g50`, `70s`, `1g20s5c`, ou `po`/`pa`/`pc`). L'objet est désigné par un shift-clic (lien) ou par son nom anglais exact entre crochets, gardé sous forme d'itemID (`[7080].prix > 7g50`).
+Texte qui compare des valeurs d'objets entre elles ou à des nombres et montants en or écrits comme en jeu (`7g50`, `70s`, `1g20s5c`, ou `po`/`pa`/`pc`) : `prix` (Prix minimum) et `stock` (Stock) lus sur le Dernier relevé, `ventes` (Ventes estimées par jour), `verdict` (Verdict, avec `=` seulement), `tendance` (Tendance du prix en %) et `valeur` (Valeur vendue par jour) lus sur le rapport de l'objet. Formules avec `+ - * /` (et `× ÷`), comparaisons `< > <= >= =` (et `≤ ≥`), reliées par `ET` / `OU` (ET d'abord) et des parenthèses. Une Condition qui lit des Ventes estimées, un Verdict ou une Valeur vendue par jour non Fiables n'est pas évaluée (« données insuffisantes »). L'objet est désigné par un shift-clic (lien) ou par son nom anglais exact entre crochets, gardé sous forme d'itemID (`[7080].prix > 7g50`).
 _Avoid_: Règle, filtre, critère
 _Code_: `condition` (`Alerts.Parse`, `Alerts.Evaluate`)
 
