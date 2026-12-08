@@ -78,9 +78,9 @@ _Avoid_: Sûr, confiance (sauf dans le code)
 _Code_: `confidence = "high"` pour l'objet, `reliable` pour un jour du résumé journalier
 
 **Verdict**:
-Classement d'un objet en Demande, Stable ou Saturé. Il se fonde sur les ventes estimées quand elles sont fiables, sinon sur les ventes par jour de la région selon TSM (le stock du Prix du moment, s'il a moins de 24 h, face à elles, mêmes seuils), sinon sur la tendance ; l'infobulle indique laquelle.
+Classement d'un objet en Demande, Stable ou Saturé. Il se fonde sur les ventes estimées quand elles sont fiables, sinon sur les ventes par jour de la région selon TSM, sinon sur les ventes estimées de Goonberg Terminal (le stock du Prix du moment, s'il a moins de 24 h, face à elles, mêmes seuils), sinon sur la tendance ; l'infobulle indique laquelle.
 _Avoid_: Statut, note, score
-_Code_: `verdict` (`"demand"`, `"stable"`, `"saturated"`, `"none"` faute de données), sa source `source` (`"sales"`, `"tsm"`, `"trend"`), `salesPerDay`
+_Code_: `verdict` (`"demand"`, `"stable"`, `"saturated"`, `"none"` faute de données), sa source `source` (`"sales"`, `"tsm"`, `"goonberg"`, `"trend"`), `salesPerDay`
 
 **Demande**:
 Verdict d'un objet qui s'écoule : au rythme des ventes estimées, le stock actuel part en moins de quelques jours ; sans ventes estimées fiables, stock qui baisse sans que le prix chute.
@@ -110,12 +110,12 @@ _Avoid_: Règle, filtre, critère
 _Code_: `condition` (`Alerts.Parse`, `Alerts.Evaluate`)
 
 **Dernier relevé** (ou **Prix du moment**):
-Pour un objet, le prix minimum et le stock du relevé le plus récent à heure exacte, toutes Sources confondues : le Scan complet stocké, les Comparaisons gardées de la faction du joueur (son prix minimum et son stock à la fin de la Comparaison) ; un relevé qui ne liste pas l'objet dit qu'il n'est pas en vente. S'il a plus de 24 h, la journée Auctionator du jour prend le relais, puis le prix minimum (ou la valeur de marché) de TSM, sans date ni stock. Trop vieux au-delà de 24 h : une Alerte qui en dépend ne se déclenche pas (« données trop vieilles »). Il porte sa Source et son âge, affichés à côté du prix.
+Pour un objet, le prix minimum et le stock du relevé le plus récent à heure exacte, toutes Sources confondues : le Scan complet stocké, les Comparaisons gardées de la faction du joueur (son prix minimum et son stock à la fin de la Comparaison), le dernier passage de Goonberg Terminal (le sien ou celui d'un membre de guilde) ; un relevé qui ne liste pas l'objet dit qu'il n'est pas en vente. S'il a plus de 24 h, la journée Auctionator du jour prend le relais, puis le prix minimum (ou la valeur de marché) de TSM, sans date ni stock. Trop vieux au-delà de 24 h : une Alerte qui en dépend ne se déclenche pas (« données trop vieilles »). Il porte sa Source et son âge, affichés à côté du prix.
 _Avoid_: Dernier scan, dernier prix, cours
 _Code_: `Market.LastReading` (`source`, `time`, `detail`), `Report.reading`
 
 **Source**:
-D'où vient une valeur : un Scan complet du joueur ou une Comparaison d'un ami (relevés VIM), l'historique d'Auctionator, TSM (TradeSkillMaster, par son API publique : valeurs de son appli, sans date de téléchargement ; les valeurs « région » couvrent tout Forever-EU). Lue sans jamais être écrite ; seuls les relevés VIM entrent dans les Comparaisons, l'échange en jeu et le Script de synchro. `/vim status` dit pour chacune si elle est présente, absente ou d'un format non reconnu.
+D'où vient une valeur : un Scan complet du joueur ou une Comparaison d'un ami (relevés VIM), l'historique d'Auctionator, TSM (TradeSkillMaster, par son API publique : valeurs de son appli, sans date de téléchargement ; les valeurs « région » couvrent tout Forever-EU), la sauvegarde de Goonberg Terminal (ses scans, ceux de la guilde, ses ventes estimées). Lue sans jamais être écrite ; seuls les relevés VIM entrent dans les Comparaisons, l'échange en jeu et le Script de synchro. `/vim status` dit pour chacune si elle est présente, absente ou d'un format non reconnu.
 _Avoid_: Fournisseur, provider, origine
 _Code_: `GM.Sources` (`src/Sources.lua`, `Sources.Label`, `Sources.Status`)
 
