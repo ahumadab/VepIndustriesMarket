@@ -1,9 +1,12 @@
 -- Sources (#85): the Prix du moment merged from every source (Market.LastReading), its source and age (Sources.Label),
 -- the Alertes reading it, /vim status's Sources line, the tooltip and the window. #86: VIM's full scans and
--- Comparisons, Auctionator's day as a fallback. #87: TradeSkillMaster (its public API over its real values).
+-- Comparisons, Auctionator's day as a fallback. #87: TradeSkillMaster (its public API over its real values). #88:
+-- Goonberg Terminal (its real save, reduced).
 dofile("fixtures/realdata.lua")
 dofile("fixtures/tsm.lua")
-local NAMES = { [4306] = "Silk Cloth", [7080] = "Essence of Water", [14136] = "Robe of Winter Night" }
+dofile("fixtures/goonberg.lua")
+local NAMES = { [4306] = "Silk Cloth", [7080] = "Essence of Water", [14136] = "Robe of Winter Night",
+  [14047] = "Runecloth", [9332] = "Crusted Bandages" }
 C_Item.GetItemNameByID = function(id) return NAMES[id] end
 VepIndustriesMarketDB = {}
 local okLoad, e = pcall(loadAddon)
@@ -264,3 +267,176 @@ local without = shared(false)
 ok(withTSM == without and (c.items == "14136 1 2 470000,7080 5 15 74000" or c.items == "7080 5 15 74000,14136 1 2 470000"),
   "TSM charge : Comparaison et messages d'echange identiques, aucune valeur TSM " .. tostring(c and c.items))
 ok(not withTSM:find("58050", 1, true) and not withTSM:find("62698", 1, true), "aucun prix TSM dans les messages")
+
+---------------------------------------------------------------- Goonberg Terminal (#88)
+useTSM(nil)
+local function copy(v)
+  if type(v) ~= "table" then return v end
+  local c = {}
+  for k, x in pairs(v) do c[k] = copy(x) end
+  return c
+end
+local function same(a, b)
+  if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+  for k, x in pairs(a) do if not same(x, b[k]) then return false end end
+  for k in pairs(b) do if a[k] == nil then return false end end
+  return true
+end
+local SCAN = GOONBERG_DB.lastFullScan -- Goonberg's latest full scan, 2026-12-08
+local GNOW = SCAN + 600
+local clock = time
+local function at(when, fn) time = function() return when end; local res = { pcall(fn) }; time = clock; return unpack(res) end
+GetCurrentRegion = function() return 3 end -- EU
+VepIndustriesMarketDB = {}
+ok(GoonbergTerminalDB == nil and S.Goonberg(7080, "Horde") == nil and S.GoonbergSales(7080, "Horde", GNOW) == nil
+  and select(2, at(GNOW, function() return M.Report(7080).goonberg end)) == nil, "Goonberg absent : rien, sans erreur")
+vim("status")
+ok(said[#said - 1]:find("Goonberg Terminal absent", 1, true), "/vim status : Goonberg absent " .. said[#said - 1])
+GoonbergTerminalDB = copy(GOONBERG_DB)
+local pristine = copy(GOONBERG_DB)
+
+-- its market's key, as Goonberg builds it
+ok(S.GoonbergKey("Horde") == "EU Normal - Horde", "cle Goonberg : region et regles du royaume (PvE) " .. S.GoonbergKey("Horde"))
+local realmName = GetRealmName
+GetRealmName = function() return "" end -- hidden from addons since the patch of 2026-11-20
+UnitNameUnmodified = function() return "Bababor", "Epice" end
+ok(S.GoonbergKey("Horde") == "EU Normal - Horde", "cle Goonberg sans nom de royaume : les regles gardees pour le personnage")
+Enum.GameRule = { PvPRuleset = 1, RPRuleset = 2 }
+C_GameRules = { IsGameRuleActive = function(rule) return rule == 1 end }
+ok(S.GoonbergKey("Horde") == "EU PvP - Horde", "cle Goonberg : regles du jeu d'abord " .. S.GoonbergKey("Horde"))
+Enum.GameRule, C_GameRules, UnitNameUnmodified, GetRealmName = nil, nil, nil, realmName
+
+-- readings: price, stock, time, a guildmate's scan
+local g = S.Goonberg(7080, "Horde")
+ok(g and g.price == 56196 and g.stock == 1183 and g.time == SCAN and g.detail == nil
+  and S.Label(g, GNOW) == "Goonberg, il y a 10 min", "Goonberg : prix, stock et heure du dernier passage " .. S.Label(g, GNOW))
+g = S.Goonberg(14136, "Horde")
+ok(g.price == 474900 and g.stock == 37, "Goonberg : Robe of Winter Night, historique compresse")
+g = S.Goonberg(9332, "Horde")
+ok(g.price == nil and g.stock == 0 and g.time == SCAN, "Goonberg : objet parti depuis son dernier passage, pas en vente")
+ok(S.Goonberg(7080, "Alliance") == nil, "Goonberg : autre faction, autre marche")
+local water = GoonbergTerminalDB.realms["EU Normal - Horde"].items[7080]
+water.shared, water.min, water.seen, water.qty = true, nil, SCAN + 300, 1100 -- a guildmate's scan (History.lua Merge)
+g = S.Goonberg(7080, "Horde")
+ok(g.price == 57494 and g.stock == 1100 and g.detail == "guild" and S.Label(g, GNOW) == "Goonberg, guilde, il y a 5 min",
+  "scan d'un membre de guilde : prix de marche faute de minimum, nomme " .. S.Label(g, GNOW))
+GoonbergTerminalDB = copy(GOONBERG_DB)
+
+-- the Prix du moment: the most recent between VIM's readings and Goonberg's
+local r = M.LastReading(7080, "Horde", GNOW)
+ok(r.source == "goonberg" and r.price == 56196, "Goonberg seul : son releve est le prix du moment")
+M.Ingest({ [7080] = { tier(60000, 1, 900, 3) } }, SCAN - 300, "PvE", "Horde", "Boris")
+r = M.LastReading(7080, "Horde", GNOW)
+ok(r.source == "goonberg" and r.price == 56196, "Goonberg plus recent que notre Scan complet : il gagne")
+M.Ingest({ [7080] = { tier(61000, 1, 800, 3) } }, SCAN + 300, "PvE", "Horde", "Boris")
+r = M.LastReading(7080, "Horde", GNOW)
+ok(r.source == "scan" and r.price == 61000, "notre Scan complet plus recent que Goonberg : il gagne")
+ok(M.LastReading(7080, "Horde", SCAN + 2 * 86400).source == "scan", "rien de frais : le plus recent, sans erreur")
+local alertI = A.Add("Eau Goonberg", "[7080].prix > 5g")
+VepIndustriesMarketDB.fullScan, VepIndustriesMarketDB.comparisons = nil, nil
+local gs = A.State(A.List()[alertI], GNOW)
+ok(gs == true and A.Explain(A.List()[alertI], GNOW) == "Prix de Essence of Water > 5 po : vraie (5 po 62 pa). Source : "
+  .. "Goonberg, il y a 10 min.", "Alerte prix sur le releve Goonberg : evaluee, source nommee " .. A.Explain(A.List()[alertI], GNOW))
+
+-- Goonberg's estimated sales, as its own History.lua H.Stats gives them on the same save (checked against it):
+-- 7080 1 sold over 98 088 s watched, 14047 3 593, 14136 12 (history packed)
+local gw, gr, gp = S.GoonbergSales(7080, "Horde", GNOW), S.GoonbergSales(14047, "Horde", GNOW),
+  S.GoonbergSales(14136, "Horde", GNOW)
+ok(gw and gr and gp and math.abs(gw.soldPerDay - 0.88084169317348) < 1e-9 and gw.watched == 98088
+  and math.abs(gr.soldPerDay - 3164.8642035723) < 1e-6 and math.abs(gp.soldPerDay - 10.570100318082) < 1e-9,
+  string.format("ventes Goonberg par jour : %s, %s, %s", tostring(gw and gw.soldPerDay), tostring(gr and gr.soldPerDay),
+    tostring(gp and gp.soldPerDay)))
+ok(S.GoonbergSales(7080, "Horde", SCAN + 8 * 86400) == nil, "ventes Goonberg : rien de suivi dans les 7 derniers jours")
+
+-- verdict: VIM reliable first, then TSM, then Goonberg
+VepIndustriesMarketDB = {}
+local _, rp = at(GNOW, function() return M.Report(14136) end)
+ok(rp.source == "goonberg" and rp.verdict == "stable" and math.abs(rp.salesPerDay - 10.570100318082) < 1e-9,
+  "sans ventes VIM fiables ni TSM : verdict sur les ventes Goonberg (37 en stock, 10,6/jour : 3,5 j) -> stable "
+  .. rp.source .. " " .. rp.verdict)
+_, rp = at(GNOW, function() return M.Report(7080) end)
+ok(rp.source == "goonberg" and rp.verdict == "saturated", "1183 en stock pour 0,9/jour : sature")
+useTSM(TSM_APPDATA)
+_, rp = at(GNOW, function() return M.Report(14136) end)
+ok(rp.source == "tsm" and rp.goonberg and rp.tsm, "TSM avant Goonberg ; les deux gardes dans le rapport")
+useTSM(nil)
+
+-- tooltip and window: an item scanned by Goonberg alone
+local okTip, tipG = at(GNOW, function() return tooltipOf(14136) end)
+ok(okTip and tipG:find("(Goonberg, il y a 10 min)", 1, true) and tipG:find("Verdict|r || |cffffd833Stable|r "
+  .. "|cff9d9d9d(ventes Goonberg)|r", 1, true) and tipG:find("Autres ventes|r || ≈ 11/jour |cff9d9d9d(Goonberg)|r", 1, true),
+  "infobulle : prix Goonberg, verdict et ventes Goonberg\n" .. tostring(tipG))
+at(GNOW, function() SlashCmdList.VEPINDUSTRIESMARKET("item 14136") end)
+shown = nil
+for _, fs in ipairs(fontStrings) do
+  local text = rawget(fs, "text")
+  if type(text) == "string" and text:find("Ventes Goonberg", 1, true) then shown = text end
+end
+ok(shown and shown:find("Ventes Goonberg|r ≈ 11/jour |cff9d9d9d(27 h suivies en 7 j)|r", 1, true)
+  and shown:find("(Goonberg, il y a 10 min)", 1, true), "fenetre : prix et ventes Goonberg\n" .. tostring(shown))
+
+-- read only: Goonberg's save unchanged, its packed history never unpacked through its metatable
+setmetatable(GoonbergTerminalDB.realms["EU Normal - Horde"].items[14136], { __index = function() error("unpacked") end,
+  __newindex = function() error("written") end })
+local okRead = pcall(function()
+  at(GNOW, function() return M.Report(14136), M.Report(7080), M.Report(9332) end)
+  S.GoonbergSales(14136, "Horde", GNOW)
+  vim("status")
+end)
+setmetatable(GoonbergTerminalDB.realms["EU Normal - Horde"].items[14136], nil)
+ok(okRead and same(GoonbergTerminalDB, pristine), "lecture seule : sauvegarde Goonberg inchangee, sans metatable declenchee")
+ok(said[#said - 1]:find("Goonberg Terminal présent", 1, true) and not said[#said - 1]:find("présent (", 1, true),
+  "/vim status : Goonberg present " .. said[#said - 1])
+local faction = UnitFactionGroup
+UnitFactionGroup = function() return "Alliance" end
+vim("status")
+UnitFactionGroup = faction
+ok(said[#said - 1]:find("Goonberg Terminal présent (aucun marché « EU Normal - Alliance »)", 1, true),
+  "/vim status : Goonberg sans marche pour cette faction " .. said[#said - 1])
+
+-- an unexpected format: the source ignored, said, never an error
+local function odd(db, what)
+  GoonbergTerminalDB = db
+  local okOdd = pcall(function()
+    at(GNOW, function() return M.Report(7080), M.LastReading(7080, "Horde", GNOW) end)
+    vim("status")
+  end)
+  local status = said[#said - 1]
+  ok(okOdd and status:find("Goonberg Terminal format non reconnu", 1, true) and S.Goonberg(7080, "Horde") == nil
+    and S.GoonbergSales(14047, "Horde", GNOW) == nil, "Goonberg au format inattendu (" .. what .. ") : ignore, signale "
+    .. status)
+end
+odd("x", "pas une table")
+odd({ realms = "x" }, "royaumes")
+odd({ realms = { ["EU Normal - Horde"] = { items = 3 } } }, "objets")
+local bad = copy(GOONBERG_DB)
+bad.realms["EU Normal - Horde"].items[7080].qty = "1183"
+odd(bad, "quantite en texte")
+bad = copy(GOONBERG_DB)
+bad.realms["EU Normal - Horde"].items[14047].h[5] = "x"
+GoonbergTerminalDB = bad
+ok(S.Goonberg(7080, "Horde") ~= nil, "historique illisible : le releve reste lu tant que rien n'est verifie")
+odd(bad, "historique")
+bad = copy(GOONBERG_DB)
+bad.realms["EU Normal - Horde"].items[14136].hs = "zz,??"
+odd(bad, "historique compresse")
+GoonbergTerminalDB = copy(GOONBERG_DB)
+ok(S.Goonberg(7080, "Horde") ~= nil, "nouvelle sauvegarde au bon format : relue")
+
+-- nothing of Goonberg in the Comparisons nor in game exchange
+local function sharedG(withGoon)
+  GoonbergTerminalDB = withGoon and copy(GOONBERG_DB) or nil
+  VepIndustriesMarketDB = {}
+  M.Ingest({ [7080] = { tier(75000, 1, 20, 3) }, [14136] = { tier(480000, 1, 3, 3) } }, SCAN - 1800, "PvE", "Horde", "Boris")
+  at(SCAN - 1200, function() M.Report(7080); A.Check(SCAN - 1200) end)
+  M.Ingest({ [7080] = { tier(74000, 1, 15, 3) }, [14136] = { tier(470000, 1, 2, 3) } }, SCAN - 600, "PvE", "Horde", "Boris")
+  at(GNOW, function() M.Report(7080); M.Report(14136); A.Check(GNOW) end)
+  local out = {}
+  for _, c in ipairs(VepIndustriesMarketDB.comparisons) do
+    out[#out + 1] = table.concat(X.Pack("C", M.Id(c), X.Encode(c)), "|")
+  end
+  return table.concat(out, "\n")
+end
+local withGoon, withoutGoon = sharedG(true), sharedG(false)
+ok(withGoon ~= "" and withGoon == withoutGoon and not withGoon:find("56196", 1, true) and not withGoon:find("1183", 1, true),
+  "Goonberg charge : Comparaison et messages d'echange identiques, aucune donnee Goonberg")

@@ -449,13 +449,15 @@ end
 
 -- Dernier relevé (the Prix du moment) of item `id` on the auction house of `faction` at `now` (default: now):
 -- { time (nil: undated), price (nil: none listed), stock (nil: unknown), source, detail }, nil without any. The most
--- recent reading of an exact time (full scan, Comparison) when under M.FRESH old; otherwise Auctionator's day of
--- `now`; otherwise TSM's price (undated, stock unknown); otherwise the most recent of all, too old. An item a reading
--- does not list has none in sale then: no price, stock 0. source: "scan", "friend", "auctionator", "tsm" (Sources.lua
--- names them).
+-- recent reading of an exact time (full scan, Comparison, Goonberg Terminal's scans, a guildmate's included) when
+-- under M.FRESH old; otherwise Auctionator's day of `now`; otherwise TSM's price (undated, stock unknown); otherwise
+-- the most recent of all, too old. An item a reading does not list has none in sale then: no price, stock 0. source:
+-- "scan", "friend", "goonberg", "auctionator", "tsm" (Sources.lua names them).
 function M.LastReading(id, faction, now)
     now = now or time()
     local best = ownReading(VepIndustriesMarketDB or {}, id, faction)
+    local goon = GM.Sources.Goonberg(id, faction)
+    if goon and not (best and best.time >= goon.time) then best = goon end
     if best and best.time >= now - M.FRESH then return best end
     local day = GM.Sources.Auctionator(id, now)
     if day and day.time >= now - M.FRESH then return day end
@@ -537,12 +539,14 @@ local function byStock(stock, perDay)
 end
 
 -- { verdict, source, salesPerDay (the sales per day the verdict rests on, nil from the trend), reading (the Prix du
--- moment: M.LastReading of the player's faction, now), tsm (Sources.TSM: TSM's values, nil without), trend = { price, stock, days, age }, estimatedSalesPerDay, estimatedSalesDays (compared days in
+-- moment: M.LastReading of the player's faction, now), tsm (Sources.TSM: TSM's values, nil without), goonberg
+-- (Sources.GoonbergSales: Goonberg Terminal's estimated sales, nil without), trend = { price, stock, days, age }, estimatedSalesPerDay, estimatedSalesDays (compared days in
 -- the window), estimatedSalesSeconds (compared time in the window), scarce, goldPerDay (copper: estimatedSalesPerDay x
 -- the lowest price of the latest full scan, nil without either), selling (time to sell one lot of the usual size just
 -- under the lowest price, at +5 % and +10 %: see sellAt; nil without estimated sales or when scarce), confidence, history, today, tiers, daily }. verdict from the estimated sales when their confidence is "high" (source "sales"),
 -- set against the item's stock in the latest full scan (0 when absent); otherwise from TSM's region sold per day
--- (source "tsm") against the stock of a fresh Prix du moment; from the trend otherwise (source "trend").
+-- (source "tsm"), else Goonberg's sold per day (source "goonberg"), against the stock of a fresh Prix du moment; from
+-- the trend otherwise (source "trend").
 -- price/stock: relative change of the latest day vs the median of the window; history: ascending { day, price, stock }
 -- tiers: the item in the latest full scan, by price, lot size, time left; daily: { [day] = { price, stock, scans,
 -- estimatedSales, seconds, estimatedSalesPerDay, reliable, scarce } }, the last three on compared days only. estimatedSalesPerDay
@@ -583,6 +587,7 @@ function M.Report(itemID)
     -- the stock of the Prix du moment, when fresh, for a verdict on another source's sales
     local current = reading and reading.stock and not (reading.time and reading.time < now - M.FRESH) and reading.stock
     local tsm = GM.Sources.TSM(itemID)
+    local goonberg = GM.Sources.GoonbergSales(itemID, UnitFactionGroup and UnitFactionGroup("player"), now)
     local salesPerDay
     if perDay and reliable then
         local stock = 0
@@ -590,6 +595,8 @@ function M.Report(itemID)
         verdict, source, salesPerDay = byStock(stock, perDay), "sales", perDay
     elseif current and tsm and tsm.regionSoldPerDay then
         verdict, source, salesPerDay = byStock(current, tsm.regionSoldPerDay), "tsm", tsm.regionSoldPerDay
+    elseif current and goonberg then
+        verdict, source, salesPerDay = byStock(current, goonberg.soldPerDay), "goonberg", goonberg.soldPerDay
     end
     return {
         verdict = verdict,
@@ -597,6 +604,7 @@ function M.Report(itemID)
         salesPerDay = salesPerDay,
         reading = reading,
         tsm = tsm,
+        goonberg = goonberg,
         trend = { price = r.price, stock = r.stock, days = r.days, age = r.age },
         estimatedSalesPerDay = perDay,
         estimatedSalesDays = days,

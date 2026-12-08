@@ -103,7 +103,7 @@ function GM.AdviceText(r)
 end
 
 -- what a verdict rests on when it is another source's sales (Market.Report's source), shown after it
-local VERDICT_SOURCE = { tsm = "ventes TSM région" }
+local VERDICT_SOURCE = { tsm = "ventes TSM région", goonberg = "ventes Goonberg" }
 
 -- r: a Market.Report; sep: between the verdict and the estimated sales, "  " by default (tooltip), a line break in
 -- the window, too narrow for both on one line
@@ -133,17 +133,23 @@ function GM.TrendText(r, sep)
     return txt
 end
 
--- The sales the other sources measure (r: a Market.Report), nil without any: TSM's in the whole region. In the
--- window (`long`), one per line with their detail; in the tooltip, one line.
+-- The sales the other sources measure (r: a Market.Report), nil without any: TSM's in the whole region, Goonberg
+-- Terminal's on our auction house. In the window (`long`), one per line with their detail; in the tooltip, one line.
 function GM.OtherSalesText(r, long)
-    local t = r.tsm
-    if not (t and t.regionSoldPerDay) then return nil end
-    if long then
-        return hex(SALES) .. "Ventes région|r ≈ " .. perDayText(t.regionSoldPerDay) .. "/jour " .. hex(TEXT.muted) .. "(TSM"
-            .. (t.regionSaleRate and string.format(", %d %% vendues", math.floor(t.regionSaleRate * 100 + 0.5)) or "")
-            .. ")|r"
+    local t, g, lines = r.tsm, r.goonberg, {}
+    if t and t.regionSoldPerDay then
+        lines[#lines + 1] = long and hex(SALES) .. "Ventes région|r ≈ " .. perDayText(t.regionSoldPerDay) .. "/jour "
+            .. hex(TEXT.muted) .. "(TSM" .. (t.regionSaleRate and string.format(", %d %% vendues",
+                math.floor(t.regionSaleRate * 100 + 0.5)) or "") .. ")|r"
+            or "région ≈ " .. perDayText(t.regionSoldPerDay) .. "/jour " .. hex(TEXT.muted) .. "(TSM)|r"
     end
-    return "région ≈ " .. perDayText(t.regionSoldPerDay) .. "/jour " .. hex(TEXT.muted) .. "(TSM)|r"
+    if g then
+        lines[#lines + 1] = long and hex(SALES) .. "Ventes Goonberg|r ≈ " .. perDayText(g.soldPerDay) .. "/jour "
+            .. hex(TEXT.muted) .. string.format("(%d h suivies en 7 j)|r", math.floor(g.watched / 3600 + 0.5))
+            or "≈ " .. perDayText(g.soldPerDay) .. "/jour " .. hex(TEXT.muted) .. "(Goonberg)|r"
+    end
+    if not lines[1] then return nil end
+    return table.concat(lines, long and "\n" or " · ")
 end
 
 ---------------------------------------------------------------- window
