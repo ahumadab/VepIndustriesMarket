@@ -122,19 +122,25 @@ local _, shown = A.Evaluate(A.Parse("1 < [Silk Cloth].stock"), later + 60)
 ok(shown[1].value == stock and shown[1].kind == "count", "valeur montree : le cote qui n'est pas un simple nombre")
 
 ---------------------------------------------------------------- firing, after full scans (Capture.lua)
--- a full scan of Auctionator: rows { itemID, unit price, auctions } of 1 unit, at time `at`
+-- a full scan signalled by the game (REPLICATE_ITEM_LIST_UPDATE): rows { itemID, unit price, auctions } of 1 unit,
+-- at time `at`
 local function scan(at, rows)
   local data = {}
   for _, r in ipairs(rows) do
     for _ = 1, r[3] do
       local info = {}
-      info[3], info[10], info[17] = 1, r[2], r[1]
-      data[#data + 1] = { replicateInfo = info, timeLeft = 3 }
+      info[3], info[10], info[17], info[18] = 1, r[2], r[1], true
+      data[#data + 1] = { info = info, timeLeft = 3 }
     end
   end
+  C_AuctionHouse = {
+    GetNumReplicateItems = function() return #data end,
+    GetReplicateItemInfo = function(i) return table.unpack(data[i + 1].info, 1, 18) end,
+    GetReplicateItemTimeLeft = function(i) return data[i + 1].timeLeft end,
+  }
   local clock = time
   time = function() return at end
-  LISTENERS[Auctionator.FullScan.Events.ScanComplete]:ReceiveEvent(Auctionator.FullScan.Events.ScanComplete, data)
+  fire("REPLICATE_ITEM_LIST_UPDATE")
   time = clock
 end
 VepIndustriesMarketDB = {}
@@ -477,3 +483,48 @@ vim("alertes")
 listed = table.concat(said, "\n", before + 1)
 ok(listed:find("2. Seuil (Seuil) — ", 1, true) and listed:find("Essence of Water n'est pas en dessous de 7 po 50 pa (7 po 80 pa).", 1, true)
   and listed:find("Note : pour mes sacs", 1, true), "/vim alertes : type, Explication et note\n" .. listed)
+
+
+---------------------------------------------------------------- Modèles (#77): saved, then applied to other items
+VepIndustriesMarketDB = {}
+A.Seed()
+local mk, merr = A.SaveModel(1, "Robe ou ingrédients")
+local model = A.Models()[mk]
+ok(mk == 1 and VepIndustriesMarketDB.alertModels[1] == model and model.type == "craft" and #model.slots == 6
+  and model.slots[1].label == "objet fabriqué" and model.slots[3].label == "ingrédient 2 (× 12)" and model.slots[1].example == 14136,
+  "Modele enregistre depuis l'Alerte robe : 6 emplacements " .. tostring(merr))
+ok(select(2, A.FromModel(1, { 14106, 14048 })) == "choisis un objet pour « ingrédient 2 (× 12) » (shift-clic)",
+  "Modele : emplacement vide refuse en francais")
+local fi = A.FromModel(1, { 14106, 14048, 14256, 12809, 7076, 14341 }, "Felcloth Robe ou ses ingrédients")
+local fromCraft = A.List()[fi]
+ok(fi == 2 and fromCraft.type == "craft" and fromCraft.name == "Felcloth Robe ou ses ingrédients" and fromCraft.enabled
+  and fromCraft.text == "[14106].prix * 0.95 - 10 * [14048].prix - 12 * [14256].prix - 4 * [12809].prix - 4 * [7076].prix"
+    .. " - 1 * [14341].prix > 0" and fromCraft.craft.ingredients[4].item == 7076 and A.List()[1].craft.item == 14136,
+  "Modele Crafter ou vendre applique a une autre recette : " .. tostring(fromCraft and fromCraft.text))
+-- a fixed price and a note stay in the Modèle
+A.Save({ name = "Sac", type = "craft", note = "fil du vendeur", craft = { item = 4306, ingredients = {
+  { item = 7080, qty = 2 }, { item = 14341, qty = 1, price = 5000 } } } })
+A.SaveModel(3)
+local fpi, fperr = A.FromModel(2, { 14136, 14048, 14341 })
+local fp = A.List()[fpi]
+ok(A.Models()[2].name == "Sac" and #A.Models()[2].slots == 3 and fp.name == "Sac : Robe of Winter Night"
+  and fp.text == "[14136].prix * 0.95 - 2 * [14048].prix - 1 * 50pa > 0" and fp.note == "fil du vendeur",
+  "Modele : prix fixe et note gardes, nom par defaut " .. tostring(fperr) .. tostring(fp and fp.name) .. " " .. tostring(fp and fp.text))
+-- Seuil: the same item on two lines is one slot
+local si = A.Save({ name = "Essences", type = "threshold", lines = { { item = 7080, field = "prix", cmp = ">", value = 75000 },
+  { item = 7080, field = "stock", cmp = "<", value = 10, join = "et" },
+  { item = 4306, field = "verdict", cmp = "=", value = "demand", join = "ou" } } })
+local sm = A.SaveModel(si, "Prix et stock")
+local st = A.List()[A.FromModel(sm, { 14136, 14048 }, "Robe et runecloth")]
+ok(#A.Models()[sm].slots == 2 and A.Models()[sm].slots[1].label == "objet de la ligne 1" and st.type == "threshold"
+  and st.text == "[14136].prix > 7po50pa ET [14136].stock < 10 OU [14048].verdict = Demande",
+  "Modele Seuil applique : " .. tostring(st and st.text))
+-- Formule libre: its item references become slots
+local fo = A.Add("Formule", "[7080].prix * 2 > [4306].prix + [7080].stock")
+local fm = A.SaveModel(fo)
+local fl = A.List()[A.FromModel(fm, { 14136, 14048 }, "Formule robe")]
+ok(A.Models()[fm].spec.text == "[$1].prix * 2 > [$2].prix + [$1].stock" and #A.Models()[fm].slots == 2
+  and fl.type == "formula" and fl.text == "[14136].prix * 2 > [14048].prix + [14136].stock",
+  "Modele Formule libre applique : " .. tostring(fl and fl.text))
+ok(A.RemoveModel(1).name == "Robe ou ingrédients" and #A.Models() == 3 and A.Models()[1].name == "Sac"
+  and A.RemoveModel(9) == nil, "Modele supprime, les autres gardes")

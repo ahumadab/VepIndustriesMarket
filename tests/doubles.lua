@@ -138,6 +138,7 @@ CreateFrame = function(kind, name)
     rawset(fs, "parent", self)
     fontStrings[#fontStrings + 1] = fs
     fs.SetText = function(self, s) self.text = s end
+    fs.GetText = function(self) return rawget(self, "text") end
     fs.Show = function(self) self.shown = true end
     fs.Hide = function(self) self.shown = false end
     fs.IsShown = function(self) return rawget(self, "shown") ~= false end

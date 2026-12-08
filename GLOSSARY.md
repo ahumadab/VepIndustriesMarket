@@ -8,7 +8,7 @@ Aide un artisan à savoir si les objets qu'il fabrique se vendent à l'hôtel de
 
 **Scan complet**:
 Relevé de toutes les enchères de l'hôtel des ventes à un instant donné, limité à un toutes les 15 minutes par le serveur.
-_Avoid_: Full scan, getAll, replicate (sauf pour nommer le mode replicate d'Auctionator)
+_Avoid_: Full scan, getAll, replicate (sauf pour nommer l'API du jeu `C_AuctionHouse.ReplicateItems` ou le mode replicate d'Auctionator)
 _Code_: `fullScan`
 
 **Historique**:
@@ -128,3 +128,8 @@ _Code_: `craft` (états `"craft"` / `"sell"`, `last` : le dernier annoncé)
 Phrase française générée pour une Alerte à partir de son type et des valeurs du moment (ex. « Crafte la Robe of Winter Night : elle rapporte 4 po 10 pa de plus que ses ingrédients. »), affichée dans `/vim alertes`, l'onglet Alertes et le bandeau, suivie de la note perso du joueur s'il en a écrit une.
 _Avoid_: Description, résumé
 _Code_: `Alerts.Explain` (`note`)
+
+**Modèle**:
+Alerte enregistrée pour être réutilisée : ses objets deviennent des emplacements (le même objet, un seul emplacement), le reste (type, valeurs, sens, montants, quantités, prix fixes, formule, note) est gardé. « Nouvelle Alerte depuis un Modèle » demande un objet par emplacement. Communs à tous les personnages du compte.
+_Avoid_: Gabarit, template, preset
+_Code_: `VepIndustriesMarketDB.alertModels` (`Alerts.SaveModel`, `Alerts.FromModel`, `slots`)

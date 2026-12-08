@@ -34,13 +34,13 @@ end
 -- 2.5 -> "2,5", 72.4 -> "72": one decimal below 10, French comma
 local function perDayText(perDay)
     return perDay < 10 and (string.format("%.1f", perDay):gsub("%.0$", ""):gsub("%.", ",")) or
-        string.format("%d", math.floor(perDay + 0.5))
+        GM.Market.Int(math.floor(perDay + 0.5))
 end
 
 -- 8100000 copper -> "810<gold icon>", 4500 -> "45<silver icon>": an order of magnitude
 local function roughMoney(c)
-    if c >= 10000 then return string.format("%d", math.floor(c / 10000 + 0.5)) .. COIN_ICON.g end
-    return string.format("%d", math.floor(c / 100 + 0.5)) .. COIN_ICON.s
+    if c >= 10000 then return GM.Market.Int(math.floor(c / 10000 + 0.5)) .. COIN_ICON.g end
+    return GM.Market.Int(math.floor(c / 100 + 0.5)) .. COIN_ICON.s
 end
 
 -- the estimated sales and gold per day alone, as in TrendText (tooltip, under the advice)
@@ -238,7 +238,7 @@ function GM.Money(c)
     c = math.floor(c)
     local g, s, cu = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
     local out = {}
-    if g > 0 then out[#out + 1] = g .. COIN_ICON.g end
+    if g > 0 then out[#out + 1] = GM.Market.Int(g) .. COIN_ICON.g end
     if s > 0 or g > 0 then out[#out + 1] = s .. COIN_ICON.s end
     if cu > 0 or #out == 0 then out[#out + 1] = cu .. COIN_ICON.c end
     return table.concat(out, " ")
@@ -458,7 +458,8 @@ end)
 local function status()
     local s = M.Status()
     if not s then
-        GM.Say("Aucun Scan complet enregistré : ouvre l'hôtel des ventes (Auctionator en mode replicate).")
+        GM.Say("Aucun Scan complet enregistré : ouvre l'hôtel des ventes avec un addon qui en fait (Goonberg Terminal, "
+            .. "Auctionator en mode replicate...).")
         return
     end
     GM.Say(string.format("Dernier Scan complet : %s (%s), %d objets, %d Ko de données.", date("%d/%m %H:%M", s.time),

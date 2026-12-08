@@ -69,6 +69,18 @@ ok(#M.Report(901).tiers == 0 and M.Report(901).daily[TODAY].scans == 1, "objet a
 ok(scanned.estimatedSalesPerDay == nil, "pas encore de ventes estimees")
 M.Ingest({ [900] = { tier(99, 1, 1, 3) } }, time() + 30 * 86400)
 ok(M.Report(900).daily[TODAY] == nil and M.Report(900).daily[TODAY + 30].scans == 1, "resume journalier limite a 21 jours")
+-- a lot listed at the maximum buyout (99 999 999 999 copper) must not lose the full scan (#81)
+do
+  local saved = VepIndustriesMarketDB
+  VepIndustriesMarketDB = {}
+  local giant = 99999999999
+  M.Ingest({ [910] = { tier(giant, 1, 1, 4) }, [911] = { tier(5, 1, 1, 1) } }, time() - 1200, "R", "Horde", "Test")
+  local okG, compared = pcall(M.Ingest, { [910] = { tier(giant, 1, 1, 4), tier(giant, 2, 1, 4) }, [911] = { tier(6, 1, 1, 1) } }, time(), "R", "Horde", "Test")
+  local c = VepIndustriesMarketDB.comparisons and VepIndustriesMarketDB.comparisons[1]
+  ok(okG and compared == true and M.Report(910).daily[TODAY].price == giant and c and c.items:find("910 1 3 99999999999,", 1, true),
+    "prix geant : Scan complet enregistre, Comparaison et resume journalier compris")
+  VepIndustriesMarketDB = saved
+end
 local status = M.Status()
 ok(status.items == 1 and status.time == time() + 30 * 86400 and status.bytes > 0, "etat du dernier scan")
 VepIndustriesMarketDB = nil

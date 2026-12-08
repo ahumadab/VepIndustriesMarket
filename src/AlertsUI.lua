@@ -1,6 +1,6 @@
 -- VepIndustriesMarket alerts UI: the notifier (chat, banner, sound), /vim alerte and /vim alertes, and the Alertes tab
--- of the /vim window (#70, #76): the list of Alertes, and an assistant that starts with the type of Alerte (Seuil,
--- Crafter ou vendre, Formule libre), its fields, a live state and Explication. Every text has a width inside the
+-- of the /vim window (#70, #76, #77): the list of Alertes, an assistant that starts with the type of Alerte (Seuil,
+-- Crafter ou vendre, Formule libre), its fields, a live state and Explication, and new Alertes from a Modèle. Every text has a width inside the
 -- window and wraps; the window grows with its content.
 local GM = VepIndustriesMarket
 local AL = GM.Alerts
@@ -27,7 +27,7 @@ local function alertValue(v)
     if x == nil then return "?" end
     if v.kind == "verdict" then return LABEL[x] or tostring(x) end
     if v.kind == "money" then return (x < 0 and "-" or "") .. money(math.abs(x)) end
-    if v.kind == "count" then return string.format("%d", math.floor(x + 0.5)) end
+    if v.kind == "count" then return GM.Market.Int(math.floor(x + 0.5)) end
     if v.kind == "perDay" and x >= 0 then return perDayText(x) .. "/jour" end
     if v.kind == "percent" then return string.format("%+d %%", math.floor(x + 0.5)) end
     return (string.format("%.2f", x):gsub("%.?0+$", ""):gsub("%.", ","))
@@ -136,6 +136,8 @@ local listView = CreateFrame("Frame", nil, panel)
 listView:SetAllPoints()
 local editor = CreateFrame("Frame", nil, panel)
 editor:SetAllPoints(); editor:Hide()
+local modelView = CreateFrame("Frame", nil, panel) -- Nouvelle Alerte depuis un Modèle
+modelView:SetAllPoints(); modelView:Hide()
 
 local texts = {} -- every font string of the tab, for the tests: each has a width within IW
 -- a wrapped text `w` wide
@@ -212,6 +214,7 @@ local draft -- the Alerte being written: a spec of Alerts.Build, type nil until 
 local editing -- index of the Alerte being changed, nil for a new one
 local loading = false -- fields being filled from draft: their changes are not read back
 local refreshLive, layout, openList, fill
+local messageFS -- the list's line on what the last action did, set below
 
 local heading = text(editor, "GameFontNormalLarge", IW)
 local typeLabel = label(editor, "Type")
@@ -235,12 +238,14 @@ local liveFS = text(editor, "GameFontHighlight", IW)
 local saveBtn = button(editor, "Enregistrer", 110)
 local cancelBtn = button(editor, "Annuler", 90)
 
--- item fields: a shift-click on an item while one has the focus fills it (see insertLink)
+-- item fields: a shift-click on an item while one has the focus fills it (see insertLink); onChange after a change
+-- (the assistant's live state by default)
 local itemBoxes = {}
 local autoName -- the name the assistant proposed, replaced while the player has not typed one
-local function itemBox(parent, w)
+local function itemBox(parent, w, onChange)
     local e = editBox(parent, w)
     e.item = false -- the itemID, false while none
+    e.onChange = onChange or function() refreshLive() end
     function e:SetItem(id)
         self.item = id or false
         loading = true
@@ -250,7 +255,7 @@ local function itemBox(parent, w)
     e:SetScript("OnTextChanged", function(self, user)
         if loading then return end
         if user then self.item = AL.ResolveItem(self:GetText()) or false end
-        refreshLive()
+        self.onChange()
     end)
     itemBoxes[#itemBoxes + 1] = e
     return e
@@ -551,7 +556,8 @@ end
 -- opens the assistant on spec (a copy of an Alerte for Modifier, an empty one for a new Alerte)
 local function openEditor(spec, index)
     draft, editing, autoName, showHelp = spec, index, nil, false
-    listView:Hide(); editor:Show()
+    listView:Hide(); modelView:Hide(); editor:Show()
+    messageFS:SetText("")
     fill()
     layout()
     refreshLive()
@@ -626,7 +632,9 @@ cancelBtn:SetScript("OnClick", function() openList() end)
 
 ---------------------------------------------------------------- the list
 local newBtn = button(listView, "Nouvelle Alerte", 140)
-local countFS = text(listView, "GameFontNormal", IW - 150)
+local fromModelBtn = button(listView, "Depuis un Modèle", 150)
+local countFS = text(listView, "GameFontNormal", IW - 306)
+messageFS = text(listView, "GameFontHighlightSmall", IW) -- what the last action did (a Modèle saved)
 local pageFS = text(listView, "GameFontDisableSmall", IW - 220)
 local prevBtn = button(listView, "Précédentes", 100)
 local nextBtn = button(listView, "Suivantes", 100)
@@ -642,6 +650,7 @@ for i = 1, ROWS do
     row.text = text(listView, "GameFontDisableSmall", IW - TEXT_X)
     row.edit = button(listView, "Modifier", 80)
     row.delete = button(listView, "Supprimer", 90)
+    row.model = button(listView, "Enregistrer comme Modèle", 190)
     -- hovering the row's texts shows its whole Explication, note and Condition
     row.hover = CreateFrame("Button", nil, listView)
     row.hover:SetScript("OnEnter", function(self)
@@ -666,6 +675,14 @@ for i = 1, ROWS do
     row.delete:SetScript("OnClick", function()
         if AL.Remove(row.index) then refreshList() end
     end)
+    row.model:SetScript("OnClick", function()
+        local k, err = AL.SaveModel(row.index)
+        local m = k and AL.Models()[k]
+        messageFS:SetText(m and string.format("Modèle « %s » enregistré (%d objet%s à choisir) : « Depuis un Modèle » pour "
+            .. "l'appliquer à d'autres objets.", m.name, #m.slots, #m.slots > 1 and "s" or "")
+            or hex(TEXT.bad) .. tostring(err) .. "|r")
+        refreshList()
+    end)
     rows[i] = row
 end
 
@@ -676,9 +693,16 @@ function refreshList()
     page = math.min(page, pages)
     local y = 0
     place(newBtn, listView, 0, y)
+    place(fromModelBtn, listView, 146, y)
+    fromModelBtn:SetEnabled(AL.Models()[1] ~= nil)
     countFS:SetText(#alerts == 0 and "Aucune Alerte" or #alerts .. (#alerts > 1 and " Alertes" or " Alerte"))
-    place(countFS, listView, 150, y + 4)
+    place(countFS, listView, 306, y + 4)
     y = y + BUTTON_H + ROW_GAP
+    if (messageFS:GetText() or "") ~= "" then
+        place(messageFS, listView, 0, y); y = y + height(messageFS) + ROW_GAP
+    else
+        messageFS:Hide()
+    end
     for i, row in ipairs(rows) do
         local index = (page - 1) * ROWS + i
         local a = alerts[index]
@@ -696,6 +720,7 @@ function refreshList()
             place(row.text, listView, TEXT_X, y); y = y + height(row.text) + 4
             place(row.hover, listView, TEXT_X, top); row.hover:SetSize(IW - TEXT_X, y - top)
             place(row.edit, listView, TEXT_X, y); place(row.delete, listView, TEXT_X + 86, y)
+            place(row.model, listView, TEXT_X + 182, y)
             y = y + BUTTON_H + ROW_GAP
         end
     end
@@ -715,9 +740,158 @@ newBtn:SetScript("OnClick", function() openEditor({}, nil) end)
 
 function openList()
     draft, editing = nil, nil
-    editor:Hide(); listView:Show()
+    editor:Hide(); modelView:Hide(); listView:Show()
     refreshList()
 end
+
+---------------------------------------------------------------- Nouvelle Alerte depuis un Modèle
+-- the Modèles (choose one, or delete it), then the chosen one's slots: an item each (shift-click), name, note, live
+-- state and Explication, Créer l'Alerte
+local MODEL_ROWS = 6
+local modelHeading = text(modelView, "GameFontNormalLarge", IW)
+local modelHelp = text(modelView, "GameFontDisableSmall", IW)
+local modelRows = {}
+for i = 1, MODEL_ROWS do
+    local r = {}
+    r.title = text(modelView, "GameFontHighlight", IW)
+    r.text = text(modelView, "GameFontDisableSmall", IW)
+    r.use = button(modelView, "Utiliser", 90)
+    r.delete = button(modelView, "Supprimer", 90)
+    modelRows[i] = r
+end
+local modelMore = text(modelView, "GameFontDisableSmall", IW)
+local chosen -- index of the Modèle being filled, nil while choosing
+local refreshModel
+local slotLabels, slotBoxes = {}, {}
+for n = 1, AL.MAX_SLOTS do
+    slotLabels[n] = text(modelView, "GameFontNormal", 180)
+    slotBoxes[n] = itemBox(modelView, IW - 190, function() refreshModel() end)
+end
+local modelNameLabel = label(modelView, "Nom")
+local modelName = editBox(modelView, IW - LABEL_W)
+local modelNoteLabel = label(modelView, "Note")
+local modelNote = editBox(modelView, IW - LABEL_W)
+local modelLive = text(modelView, "GameFontHighlight", IW)
+local createBtn = button(modelView, "Créer l'Alerte", 130)
+local backBtn = button(modelView, "Retour", 90)
+local modelLoading = false
+modelName:SetScript("OnTextChanged", function() if not modelLoading then refreshModel() end end)
+modelNote:SetScript("OnTextChanged", function() if not modelLoading then refreshModel() end end)
+
+local function slotItems()
+    local items = {}
+    for n = 1, AL.MAX_SLOTS do items[n] = slotBoxes[n].item or nil end
+    return items
+end
+
+-- a Modèle as the player reads it: its type and what it asks for
+local function modelSummary(m)
+    local labels = {}
+    for n, slot in ipairs(m.slots) do labels[n] = slot.label end
+    return AL.TYPES[m.type] .. " — à choisir : " .. table.concat(labels, ", ")
+end
+
+local function layoutModels()
+    for _, r in ipairs(modelRows) do for _, w in pairs(r) do w:Hide() end end
+    for n = 1, AL.MAX_SLOTS do slotLabels[n]:Hide(); slotBoxes[n]:Hide() end
+    for _, w in ipairs({ modelMore, modelNameLabel, modelName, modelNoteLabel, modelNote, modelLive, createBtn }) do
+        w:Hide()
+    end
+    local models, y = AL.Models(), 0
+    local m = chosen and models[chosen]
+    modelHeading:SetText(m and "Nouvelle Alerte depuis « " .. m.name .. " »" or "Nouvelle Alerte depuis un Modèle")
+    place(modelHeading, modelView, 0, y); y = y + height(modelHeading) + GAP
+    if not m then
+        modelHelp:SetText(models[1] and "Choisis un Modèle : il demande un objet pour chacun de ses emplacements."
+            or "Aucun Modèle : « Enregistrer comme Modèle » sur une Alerte de la liste.")
+        place(modelHelp, modelView, 0, y); y = y + height(modelHelp) + ROW_GAP
+        for i, r in ipairs(modelRows) do
+            local mi = models[i]
+            if mi then
+                r.title:SetText(string.format("%d. %s", i, mi.name))
+                place(r.title, modelView, 0, y); y = y + height(r.title) + 2
+                r.text:SetText(modelSummary(mi))
+                place(r.text, modelView, 0, y); y = y + height(r.text) + 4
+                place(r.use, modelView, 0, y); place(r.delete, modelView, 96, y)
+                y = y + BUTTON_H + ROW_GAP
+            end
+        end
+        if #models > MODEL_ROWS then
+            modelMore:SetText(string.format("… et %d autres : supprime ceux qui ne servent plus pour les voir.",
+                #models - MODEL_ROWS))
+            place(modelMore, modelView, 0, y); y = y + height(modelMore) + ROW_GAP
+        end
+        place(backBtn, modelView, 0, y); y = y + BUTTON_H
+        return resize(y)
+    end
+    modelHelp:SetText(modelSummary(m) .. ". Clique dans un champ puis shift-clic sur un objet.")
+    place(modelHelp, modelView, 0, y); y = y + height(modelHelp) + ROW_GAP
+    for n, slot in ipairs(m.slots) do
+        slotLabels[n]:SetText(slot.label)
+        place(slotLabels[n], modelView, 0, y + 4)
+        place(slotBoxes[n], modelView, 190, y)
+        y = y + math.max(EDIT_H, height(slotLabels[n])) + GAP
+    end
+    y = y + GAP
+    place(modelNameLabel, modelView, 0, y + 4); place(modelName, modelView, LABEL_W, y); y = y + EDIT_H + GAP
+    place(modelNoteLabel, modelView, 0, y + 4); place(modelNote, modelView, LABEL_W, y); y = y + EDIT_H + ROW_GAP
+    place(modelLive, modelView, 0, y); y = y + height(modelLive) + ROW_GAP
+    place(createBtn, modelView, 0, y); place(backBtn, modelView, 136, y); y = y + BUTTON_H
+    resize(y)
+end
+
+-- the Alerte the Modèle gives with the items chosen: its state and Explication, or what is missing
+function refreshModel()
+    if not chosen then return layoutModels() end
+    local spec, err = AL.ModelSpec(chosen, slotItems(), modelName:GetText(), modelNote:GetText())
+    local a
+    if spec then a, err = AL.Build(spec) end
+    if not a then
+        modelLive:SetText(hex(TEXT.bad) .. "À compléter : " .. tostring(err) .. "|r")
+    else
+        local now = time()
+        modelLive:SetText(hex(TITLE) .. a.name .. "|r\n" .. GM.AlertStateText(AL.State(a, now)) .. "\n" .. AL.Explain(a, now))
+    end
+    layoutModels()
+end
+
+local function openModels()
+    chosen = nil
+    listView:Hide(); editor:Hide(); modelView:Show()
+    messageFS:SetText("")
+    layoutModels()
+end
+for i, r in ipairs(modelRows) do
+    r.use:SetScript("OnClick", function()
+        local m = AL.Models()[i]
+        if not m then return end
+        chosen = i
+        for n = 1, AL.MAX_SLOTS do slotBoxes[n]:SetItem(nil) end
+        modelLoading = true
+        modelName:SetText(""); modelNote:SetText(m.spec.note or "")
+        modelLoading = false
+        refreshModel()
+    end)
+    r.delete:SetScript("OnClick", function()
+        AL.RemoveModel(i)
+        layoutModels()
+    end)
+end
+createBtn:SetScript("OnClick", function()
+    local i, err = AL.FromModel(chosen, slotItems(), modelName:GetText(), modelNote:GetText())
+    if not i then
+        modelLive:SetText(hex(TEXT.bad) .. "À corriger : " .. tostring(err) .. "|r")
+        return layoutModels()
+    end
+    openList()
+end)
+backBtn:SetScript("OnClick", function()
+    if chosen then
+        chosen = nil
+        layoutModels()
+    else openList() end
+end)
+fromModelBtn:SetScript("OnClick", openModels)
 
 -- the tab's list again, after an Alerte changed elsewhere (command, notification)
 function GM.RefreshAlerts()
@@ -736,20 +910,23 @@ namesFrame:SetScript("OnEvent", function()
             local spec = collect()
             draft = spec
             fill(); refreshLive()
+        elseif modelView:IsShown() then
+            for n = 1, AL.MAX_SLOTS do slotBoxes[n]:SetItem(slotBoxes[n].item or nil) end
+            refreshModel()
         else GM.RefreshAlerts() end
     end)
 end)
 
 -- a shift-click on an item goes into the item field that has the focus, or into the formula (as AceGUI edit boxes do)
 local function insertLink(link)
-    if type(link) ~= "string" or not editor:IsShown() then return end
+    if type(link) ~= "string" or not panel:IsShown() then return end
     for _, box in ipairs(itemBoxes) do
         if box:IsShown() and box:HasFocus() then
             box:SetItem(AL.ResolveItem(link))
-            return refreshLive()
+            return box.onChange()
         end
     end
-    if condBox:IsShown() and condBox:HasFocus() then
+    if editor:IsShown() and condBox:IsShown() and condBox:HasFocus() then
         condBox:Insert(link)
         refreshLive()
     end
@@ -764,7 +941,7 @@ end
 GM.AlertsTab = {}
 function GM.AlertsTab.Show()
     panel:Show()
-    if editor:IsShown() then layout() else openList() end
+    if editor:IsShown() then layout() elseif modelView:IsShown() then layoutModels() else openList() end
 end
 function GM.AlertsTab.Hide() panel:Hide() end
 
@@ -776,4 +953,7 @@ GM.AlertsPanel = {
     ingredients = ingWidgets, addIngredient = addIngBtn, condition = condBox, values = valueButtons, operators = opButtons,
     insertItem = insertItemBtn, help = helpBtn, helpText = helpFS, texts = texts, insertLink = insertLink,
     width = IW, windowWidth = PANEL_W,
+    fromModel = fromModelBtn, message = messageFS, models = modelView, modelRows = modelRows, slots = slotBoxes,
+    slotLabels = slotLabels, modelName = modelName, modelNote = modelNote, modelLive = modelLive, create = createBtn,
+    back = backBtn,
 }
