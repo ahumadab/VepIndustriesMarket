@@ -27,7 +27,7 @@ local function alertValue(v)
     if x == nil then return "?" end
     if v.kind == "verdict" then return LABEL[x] or tostring(x) end
     if v.kind == "money" then return (x < 0 and "-" or "") .. money(math.abs(x)) end
-    if v.kind == "count" then return string.format("%d", math.floor(x + 0.5)) end
+    if v.kind == "count" then return GM.Market.Int(math.floor(x + 0.5)) end
     if v.kind == "perDay" and x >= 0 then return perDayText(x) .. "/jour" end
     if v.kind == "percent" then return string.format("%+d %%", math.floor(x + 0.5)) end
     return (string.format("%.2f", x):gsub("%.?0+$", ""):gsub("%.", ","))

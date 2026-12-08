@@ -426,12 +426,12 @@ local function moneyCode(c)
 end
 -- a plain number as a Condition writes it: 12.5 -> "12.5"
 local function numberCode(v)
-    if v == math.floor(v) then return string.format("%d", v) end
+    if v == math.floor(v) then return GM.Market.Int(v) end
     return (string.format("%.4f", v):gsub("0+$", ""))
 end
 -- 2.5 -> "2,5"
 local function decimal(v)
-    if v == math.floor(v) then return string.format("%d", v) end
+    if v == math.floor(v) then return GM.Market.Int(v) end
     return (string.format("%.2f", v):gsub("0+$", ""):gsub("%.", ","))
 end
 
@@ -445,7 +445,7 @@ function A.ValueText(v, kind)
     if v == nil then return "?" end
     if kind == "verdict" then return A.VERDICTS[v] or tostring(v) end
     if kind == "money" then return A.MoneyText(v) end
-    if kind == "count" then return string.format("%d", math.floor(v + 0.5)) end
+    if kind == "count" then return GM.Market.Int(math.floor(v + 0.5)) end
     if kind == "perDay" then return decimal(math.floor(v * 10 + 0.5) / 10) .. "/jour" end
     if kind == "percent" then return string.format("%+d %%", math.floor(v + 0.5)) end
     return decimal(math.floor(v * 100 + 0.5) / 100)
