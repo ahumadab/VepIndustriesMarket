@@ -756,6 +756,92 @@ function A.Explain(a, now, ctx)
     return capital(A.Readable(a.text)) .. " : " .. word .. (shown[1] and " (" .. table.concat(shown, " · ") .. ")" or "") .. "."
 end
 
+---------------------------------------------------------------- Modèles
+-- A Modèle is an Alerte kept with its items as slots to fill (VepIndustriesMarketDB.alertModels, the whole account):
+-- { name, type, spec = the Alerte's fields with a slot number in place of each item (a Formule libre: "[$n]"),
+-- slots = { { label, example = the item it was made from } } }. The same item is one slot.
+A.MAX_SLOTS = 10
+
+local function modelList()
+    local db = VepIndustriesMarketDB
+    db.alertModels = db.alertModels or {}
+    return db.alertModels
+end
+
+-- the saved Modèles, in order
+function A.Models() return VepIndustriesMarketDB and VepIndustriesMarketDB.alertModels or {} end
+
+-- saves Alerte `i` as Modèle `name` (the Alerte's name when empty): its index, or nil, the error
+function A.SaveModel(i, name)
+    local a = list()[i]
+    if not a then return nil, "pas d'Alerte n° " .. tostring(i) end
+    name = trim(name)
+    if name == "" then name = a.name end
+    local spec = A.Spec(a)
+    spec.name = nil
+    local slots, slotOf = {}, {}
+    local function slot(id, label)
+        if not slotOf[id] then
+            slots[#slots + 1] = { label = label, example = id }
+            slotOf[id] = #slots
+        end
+        return slotOf[id]
+    end
+    if spec.type == "threshold" then
+        for k, l in ipairs(spec.lines) do l.item = slot(l.item, string.format("objet de la ligne %d", k)) end
+    elseif spec.type == "craft" then
+        spec.craft.item = slot(spec.craft.item, "objet fabriqué")
+        for k, g in ipairs(spec.craft.ingredients) do
+            g.item = slot(g.item, string.format("ingrédient %d (× %d)", k, g.qty))
+        end
+    else
+        spec.text = spec.text:gsub("%[(%d+)%]", function(id)
+            return "[$" .. slot(tonumber(id), string.format("objet %d", #slots + 1)) .. "]"
+        end)
+    end
+    if #slots > A.MAX_SLOTS then return nil, string.format("trop d'objets pour un Modèle (%d au plus)", A.MAX_SLOTS) end
+    local models = modelList()
+    models[#models + 1] = { name = name, type = spec.type, spec = spec, slots = slots }
+    return #models
+end
+
+-- removes Modèle `k`: the removed one, nil when there is none
+function A.RemoveModel(k)
+    local models = modelList()
+    if not models[k] then return nil end
+    return table.remove(models, k)
+end
+
+-- Modèle `k` filled with `items` (one itemID per slot), named `name` (else "<Modèle> : <first item>"): a spec for
+-- A.Build, or nil, the error
+function A.ModelSpec(k, items, name, note)
+    local m = A.Models()[k]
+    if not m then return nil, "pas de Modèle n° " .. tostring(k) end
+    for n, slot in ipairs(m.slots) do
+        if not tonumber(items[n]) then return nil, "choisis un objet pour « " .. slot.label .. " » (shift-clic)" end
+    end
+    local spec = copy(m.spec)
+    if spec.type == "threshold" then
+        for _, l in ipairs(spec.lines) do l.item = items[l.item] end
+    elseif spec.type == "craft" then
+        spec.craft.item = items[spec.craft.item]
+        for _, g in ipairs(spec.craft.ingredients) do g.item = items[g.item] end
+    else
+        spec.text = spec.text:gsub("%[%$(%d+)%]", function(n) return "[" .. items[tonumber(n)] .. "]" end)
+    end
+    name = trim(name)
+    spec.name = name ~= "" and name or m.name .. " : " .. A.ItemName(items[1])
+    if note ~= nil then spec.note = note end
+    return spec
+end
+
+-- a new active Alerte from Modèle `k` (see A.ModelSpec): its index, or nil, the error
+function A.FromModel(k, items, name, note)
+    local spec, err = A.ModelSpec(k, items, name, note)
+    if not spec then return nil, err end
+    return A.Save(spec)
+end
+
 ---------------------------------------------------------------- the Alerte added at the first load
 A.SEEDS = {
     robe = { name = "Robe of Winter Night ou ses ingrédients", type = "craft", craft = { item = 14136, ingredients = {

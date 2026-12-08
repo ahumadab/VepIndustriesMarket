@@ -230,5 +230,39 @@ ok(P.next:IsShown() and P.page.text == "Page 1 sur 2" and not P.prev.enabled, "p
 P.next:Click()
 ok(has(P.rows[1].title.text, "6. Seuil 3") and P.page.text == "Page 2 sur 2", "page suivante")
 P.prev:Click()
+
+---------------------------------------------------------------- Modèles (#77)
+ok(P.fromModel.enabled == false, "aucun Modele : bouton Depuis un Modele inactif")
+ok(has(P.rows[1].title.text, "1. Robe of Winter Night ou ses ingrédients"), "ligne 1 : la recette")
+P.rows[1].model:Click()
+ok(#A.Models() == 1 and has(P.message.text, "Modèle « Robe of Winter Night ou ses ingrédients » enregistré (3 objets à choisir)")
+  and P.fromModel.enabled == true, "Enregistrer comme Modele depuis la liste : " .. tostring(P.message.text))
+P.fromModel:Click()
+local MR = P.modelRows
+ok(P.models:IsShown() and not P.list:IsShown() and MR[1].title.text == "1. Robe of Winter Night ou ses ingrédients"
+  and MR[1].text.text == "Crafter ou vendre — à choisir : objet fabriqué, ingrédient 1 (× 10), ingrédient 2 (× 4)"
+  and not MR[2].title:IsShown(), "Depuis un Modele : la liste des Modeles et ce qu'ils demandent")
+MR[1].use:Click()
+ok(P.slots[1]:IsShown() and P.slots[3]:IsShown() and not P.slots[4]:IsShown() and P.slotLabels[1].text == "objet fabriqué"
+  and has(P.modelLive.text, "À compléter : choisis un objet pour « objet fabriqué » (shift-clic)"),
+  "Modele choisi : un champ objet par emplacement " .. tostring(P.modelLive.text))
+shift(P.slots[1], 14048)
+shift(P.slots[2], 4306)
+P.slots[3].focus = true
+hooks.InsertLink(link(7080))
+P.slots[3].focus = false
+ok(has(P.modelLive.text, "Robe of Winter Night ou ses ingrédients : Bolt of Runecloth")
+  and has(P.modelLive.text, "Vends tes ingrédients : une Bolt of Runecloth (1 po 50 pa) rapporte"),
+  "emplacements remplis par shift-clic : Alerte et Explication en direct\n" .. tostring(P.modelLive.text))
+typed(P.modelName, "Bolt ou soie")
+P.create:Click()
+local made = A.List()[#A.List()]
+ok(P.list:IsShown() and made.name == "Bolt ou soie" and made.type == "craft" and made.text == "[14048].prix * 0.95 - 10 * [4306].prix - 4 * 1po > 0",
+  "Creer l'Alerte depuis le Modele : " .. tostring(made.text))
+P.fromModel:Click()
+MR[1].delete:Click()
+ok(#A.Models() == 0 and not MR[1].title:IsShown(), "Modele supprime")
+P.back:Click()
+ok(P.list:IsShown() and P.fromModel.enabled == false, "Retour a la liste, plus de Modele")
 local okBack, e4 = pcall(function() GM.ShowTab("trend"); GM.ShowItem(7080, true) end)
 ok(okBack, "retour a l'onglet Tendance " .. tostring(e4))
