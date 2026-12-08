@@ -7,6 +7,7 @@ dofile("fixtures/fullscan.lua")
 dofile("fixtures/fullscan-1121-2023.lua")
 dofile("fixtures/fullscan-1121-2039.lua")
 loadAddonFile("Trend.lua")
+loadAddonFile("Sources.lua")
 loadAddonFile("Market.lua")
 local M = VepIndustriesMarket.Market
 

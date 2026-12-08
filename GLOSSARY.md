@@ -109,10 +109,15 @@ Texte qui compare des valeurs d'objets entre elles ou à des nombres et montants
 _Avoid_: Règle, filtre, critère
 _Code_: `condition` (`Alerts.Parse`, `Alerts.Evaluate`)
 
-**Dernier relevé**:
-Pour un objet, le plus récent entre le Scan complet stocké et les Comparaisons gardées de la faction du joueur (son prix minimum et son stock à la fin de la Comparaison) ; un relevé qui ne liste pas l'objet dit qu'il n'est pas en vente. Trop vieux au-delà de 24 h : une Alerte qui en dépend ne se déclenche pas (« données trop vieilles »).
+**Dernier relevé** (ou **Prix du moment**):
+Pour un objet, le prix minimum et le stock du relevé le plus récent à heure exacte, toutes Sources confondues : le Scan complet stocké, les Comparaisons gardées de la faction du joueur (son prix minimum et son stock à la fin de la Comparaison) ; un relevé qui ne liste pas l'objet dit qu'il n'est pas en vente. S'il a plus de 24 h, la journée Auctionator du jour prend le relais. Trop vieux au-delà de 24 h : une Alerte qui en dépend ne se déclenche pas (« données trop vieilles »). Il porte sa Source et son âge, affichés à côté du prix.
 _Avoid_: Dernier scan, dernier prix, cours
-_Code_: `Market.LastReading`
+_Code_: `Market.LastReading` (`source`, `time`, `detail`), `Report.reading`
+
+**Source**:
+D'où vient une valeur : un Scan complet du joueur ou une Comparaison d'un ami (relevés VIM), l'historique d'Auctionator. Lue sans jamais être écrite ; seuls les relevés VIM entrent dans les Comparaisons, l'échange en jeu et le Script de synchro. `/vim status` dit pour chacune si elle est présente, absente ou d'un format non reconnu.
+_Avoid_: Fournisseur, provider, origine
+_Code_: `GM.Sources` (`src/Sources.lua`, `Sources.Label`, `Sources.Status`)
 
 **Type d'Alerte**:
 Forme sous laquelle le joueur décrit une Alerte : **Seuil** (une valeur d'un objet au-dessus, en dessous ou égale à un montant, lignes reliées par ET / OU), **Crafter ou vendre** (un objet fabriqué et ses ingrédients avec leur quantité, prix fixe facultatif par ingrédient) ou **Formule libre** (une Condition écrite à la main). Seuil et Crafter ou vendre s'écrivent en Condition et s'évaluent comme elle.

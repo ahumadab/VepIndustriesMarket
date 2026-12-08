@@ -276,7 +276,7 @@ local function context(now)
     local readings, reports = {}, {}
     local ctx = { now = now }
     function ctx.reading(id)
-        if readings[id] == nil then readings[id] = M.LastReading(id, faction) or false end
+        if readings[id] == nil then readings[id] = M.LastReading(id, faction, now) or false end
         return readings[id] or nil
     end
     function ctx.report(id)
@@ -329,11 +329,19 @@ local function value(node, ctx)
         return a and b and ARITH[op](a, b)
     end
     local r = ctx.reading(node.id)
-    if not r or r.time < ctx.now - A.MAX_AGE then ctx.stale = true end
-    if node.field == "prix" then
-        if r and not r.price then ctx.missing = true end
-        return r and r.price
-    elseif node.field == "stock" then
+    if node.field == "prix" or node.field == "stock" then
+        -- an undated reading (TSM) is taken as current: the Prix du moment only falls back to it without a fresh one
+        if not r or (r.time and r.time < ctx.now - A.MAX_AGE) then ctx.stale = true end
+        -- the sources other than VIM's scans, named by the Explication
+        if ctx.used then
+            ctx.read[node.id] = true
+            if r and not GM.Sources.VIM[r.source] then ctx.used[node.id] = r end
+        end
+        if node.field == "prix" then
+            if r and not r.price then ctx.missing = true end
+            return r and r.price
+        end
+        if r and not r.stock then ctx.unreliable = true end -- a source without the stock
         return r and r.stock
     end
     return reported(ctx, node.id, node.field)
@@ -710,7 +718,7 @@ local function craftGaps(c, now, ctx)
     local stale, missing = {}, {}
     local function check(id)
         local r = ctx.reading(id)
-        if not r or r.time < now - A.MAX_AGE then stale[#stale + 1] = A.ItemName(id)
+        if not r or (r.time and r.time < now - A.MAX_AGE) then stale[#stale + 1] = A.ItemName(id)
         elseif not r.price then missing[#missing + 1] = A.ItemName(id) end
     end
     check(c.item)
@@ -718,9 +726,33 @@ local function craftGaps(c, now, ctx)
     return stale, missing
 end
 
--- the Explication of Alerte `a` at time `now`: a French sentence from its type and the values of the moment
+-- " Source : Auctionator, aujourd'hui." after an Explication that read a price or stock from another source than VIM's
+-- scans (used), the item's name before each when it read several items (read)
+local function sourcesText(used, read, now)
+    local ids, items = {}, 0
+    for id in pairs(used) do ids[#ids + 1] = id end
+    for _ in pairs(read) do items = items + 1 end
+    if not ids[1] then return "" end
+    table.sort(ids)
+    if items == 1 then return " Source : " .. GM.Sources.Label(used[ids[1]], now) .. "." end
+    local parts = {}
+    for i, id in ipairs(ids) do parts[i] = A.ItemName(id) .. " : " .. GM.Sources.Label(used[id], now) end
+    return " Sources : " .. table.concat(parts, " ; ") .. "."
+end
+
+local explain
+-- the Explication of Alerte `a` at time `now`: a French sentence from its type and the values of the moment, then the
+-- sources other than VIM's scans it read
 function A.Explain(a, now, ctx)
     ctx = ctx or context(now)
+    ctx.used, ctx.read = {}, {}
+    local text = explain(a, now, ctx)
+    local used, read = ctx.used, ctx.read
+    ctx.used, ctx.read = nil, nil
+    return text .. sourcesText(used, read, now)
+end
+
+function explain(a, now, ctx)
     local state, values = A.State(a, now, ctx)
     if state == nil then return "Condition illisible : " .. tostring(values) end
     if a.type == "craft" then

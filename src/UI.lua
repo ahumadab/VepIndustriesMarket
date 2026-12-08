@@ -245,6 +245,17 @@ function GM.Money(c)
 end
 local money = GM.Money
 
+-- The Prix du moment (Market.Report's reading) on one line: "1 po 20 pa · 23491 en vente", or "pas en vente", then
+-- its source and age in grey on the next line (`sep`, a line break by default) or after two spaces (`sep` = "  ").
+-- nil without a reading.
+function GM.ReadingText(r, sep)
+    local reading = r.reading
+    if not reading then return nil end
+    local txt = reading.price and money(reading.price) .. (reading.stock and "  " .. hex(STOCK) .. "stock|r "
+        .. GM.Market.Int(reading.stock) or "") or hex(TEXT.muted) .. "pas en vente|r"
+    return txt .. (sep or "\n") .. hex(TEXT.muted) .. "(" .. GM.Sources.Label(reading) .. ")|r"
+end
+
 -- hovering a day lists its values: view = { first = Auctionator day of column 1, hist = { [day] = entry }, daily }
 local view = { hist = {}, daily = {} }
 local function showDay(col)
@@ -305,7 +316,9 @@ function GM.ShowItem(itemID, force)
     local first = today and today - SPAN + 1
     view = { first = first, hist = {}, daily = r.daily }
     if #hist == 0 or not today then
-        verdictFS:SetText(hex(COLOR.none) .. "Aucune donnée Auctionator pour cet objet.|r")
+        local now = GM.ReadingText(r)
+        verdictFS:SetText(hex(COLOR.none) .. "Aucune donnée Auctionator pour cet objet.|r"
+            .. (now and "\n" .. hex(TEXT.bright) .. "Prix du moment|r " .. now or ""))
         emptyFS:SetText("Fais un Full Scan à l'hôtel des ventes"); emptyFS:Show()
         maxPFS:SetText(""); maxSFS:SetText(""); maxSalesFS:SetText("")
         fit()
@@ -314,8 +327,9 @@ function GM.ShowItem(itemID, force)
     emptyFS:Hide()
     local last = hist[#hist]
     local sell = GM.SellText(r, true)
-    verdictFS:SetText(GM.AdviceText(r) .. "\n" .. GM.TrendText(r, "\n") .. "\n" .. hex(TEXT.bright) .. "Min actuel|r " .. money(last.price) ..
-        "  " .. hex(STOCK) .. "stock|r " .. (last.stock or "?")
+    local now = GM.ReadingText(r)
+    verdictFS:SetText(GM.AdviceText(r) .. "\n" .. GM.TrendText(r, "\n") .. "\n" .. hex(TEXT.bright) .. "Prix du moment|r "
+        .. (now or money(last.price) .. "  " .. hex(STOCK) .. "stock|r " .. (last.stock or "?"))
         .. (sell and "\n" .. hex(TEXT.bright) .. "Vendu en :|r\n" .. sell or ""))
     fit()
 
@@ -395,6 +409,8 @@ local function onItemTooltip(tooltip, itemID)
         tooltip:AddDoubleLine(hex(TITLE) .. (r.source == "sales" and "Ventes estimées " or "Tendance ") .. M.WINDOW
             .. " j|r", r.selling and GM.SalesText(r) or GM.TrendText(r))
     end
+    local now = GM.ReadingText(r, "  ")
+    if now then tooltip:AddDoubleLine(hex(TITLE) .. "Prix du moment|r", now) end
     if f:IsShown() and tooltip == GameTooltip then GM.ShowItem(itemID) end
 end
 
@@ -455,7 +471,19 @@ ev:SetScript("OnEvent", function()
     if ui and ui.shown then f:Show() end
 end)
 
+-- "Sources : Auctionator présent · TSM absent · Goonberg Terminal format non reconnu"
+local SOURCE_STATE = { present = "présent", absent = "absent", unknown = "format non reconnu" }
+local function sourcesLine()
+    local parts = {}
+    for i, src in ipairs(GM.Sources.Status()) do
+        parts[i] = src.name .. " " .. (SOURCE_STATE[src.state] or tostring(src.state)) .. (src.note and " (" .. src.note .. ")" or "")
+    end
+    return "Sources : " .. table.concat(parts, " · ")
+end
+GM.SourcesLine = sourcesLine
+
 local function status()
+    GM.Say(sourcesLine())
     local s = M.Status()
     if not s then
         GM.Say("Aucun Scan complet enregistré : ouvre l'hôtel des ventes avec un addon qui en fait (Goonberg Terminal, "

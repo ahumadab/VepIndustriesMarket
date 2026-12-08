@@ -423,23 +423,42 @@ local function itemEntry(items, id)
     return at and items:match("^[^,]+", at + 1)
 end
 
--- Dernier relevé of item `id` on the auction house of `faction`: the most recent of the stored full scan and the kept
--- Comparisons of that faction (their second scan), { time, price (nil: none listed), stock }; nil without any. An
--- item a reading does not list has none in sale then: no price, stock 0.
-function M.LastReading(id, faction)
-    local db, best = VepIndustriesMarketDB or {}, nil
+-- a reading of an exact time this recent is the Prix du moment; older, the day-level and undated sources stand in
+M.FRESH = 86400
+
+-- VIM's own most recent reading of item `id` on the auction house of `faction`: the stored full scan or a kept
+-- Comparison of that faction (its second scan), whichever is newer; nil without any. source "scan" (the stored full
+-- scan, or a Comparison of the account's author) or "friend" (detail: its author).
+local function ownReading(db, id, faction)
+    local best
     local fs = db.fullScan
     if fs and fs.faction == faction then
         local tiers, stock = fs.items[id] and decode(fs.items[id]) or {}, 0
         for _, t in ipairs(tiers) do stock = stock + t.size * t.count end
-        best = { time = fs.time, price = tiers[1] and tiers[1].price, stock = stock }
+        best = { time = fs.time, price = tiers[1] and tiers[1].price, stock = stock, source = "scan" }
     end
     for _, c in ipairs(db.comparisons or {}) do
         if c.faction == faction and not (best and best.time >= c.finish) then
             local stock, price = (itemEntry(c.items, id) or ""):match("^%d+ %S+ (%d+) (%S+)$")
-            best = { time = c.finish, price = tonumber(price), stock = tonumber(stock) or 0 }
+            best = { time = c.finish, price = tonumber(price), stock = tonumber(stock) or 0,
+                source = c.author == db.author and "scan" or "friend", detail = c.author }
         end
     end
+    return best
+end
+
+-- Dernier relevé (the Prix du moment) of item `id` on the auction house of `faction` at `now` (default: now):
+-- { time (nil: undated), price (nil: none listed), stock (nil: unknown), source, detail }, nil without any. The most
+-- recent reading of an exact time (full scan, Comparison) when under M.FRESH old; otherwise Auctionator's day of
+-- `now`; otherwise the most recent of all, too old. An item a reading does not list has none in sale then: no price,
+-- stock 0. source: "scan", "friend", "auctionator" (Sources.lua names them).
+function M.LastReading(id, faction, now)
+    now = now or time()
+    local best = ownReading(VepIndustriesMarketDB or {}, id, faction)
+    if best and best.time >= now - M.FRESH then return best end
+    local day = GM.Sources.Auctionator(id, now)
+    if day and day.time >= now - M.FRESH then return day end
+    if day and not (best and best.time >= day.time) then return day end
     return best
 end
 
@@ -508,7 +527,7 @@ local function commonLot(tiers)
     return best or 1
 end
 
--- { verdict, source, trend = { price, stock, days, age }, estimatedSalesPerDay, estimatedSalesDays (compared days in
+-- { verdict, source, reading (the Prix du moment: M.LastReading of the player's faction, now), trend = { price, stock, days, age }, estimatedSalesPerDay, estimatedSalesDays (compared days in
 -- the window), estimatedSalesSeconds (compared time in the window), scarce, goldPerDay (copper: estimatedSalesPerDay x
 -- the lowest price of the latest full scan, nil without either), selling (time to sell one lot of the usual size just
 -- under the lowest price, at +5 % and +10 %: see sellAt; nil without estimated sales or when scarce), confidence, history, today, tiers, daily }. verdict from the estimated sales when their confidence is "high" (source "sales"), from the trend otherwise
@@ -557,6 +576,7 @@ function M.Report(itemID)
     return {
         verdict = verdict,
         source = source,
+        reading = M.LastReading(itemID, UnitFactionGroup and UnitFactionGroup("player")),
         trend = { price = r.price, stock = r.stock, days = r.days, age = r.age },
         estimatedSalesPerDay = perDay,
         estimatedSalesDays = days,

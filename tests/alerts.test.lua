@@ -85,8 +85,10 @@ local function reading(now) -- state, price, stock of Silk Cloth at `now`
   local _, st = A.Evaluate(STOCK, now)
   return s, p[1].value, st[1].value
 end
-local state = reading(T2)
-ok(state == "stale", "aucun releve : donnees trop vieilles")
+local state, p0, st0 = reading(T2)
+ok(state == true and p0 == 120 and st0 == 23491,
+  "aucun Scan complet : repli sur la journee Auctionator du jour (prix 120, stock 23491) " .. tostring(state))
+ok(A.Evaluate(A.Parse("[900002].prix > 1"), T2) == "stale", "ni releve ni historique Auctionator : donnees trop vieilles")
 M.Ingest(rowsToScan(FULLSCAN_1121_2023), T1, "PvE", "Horde", "Boris")
 M.Ingest(rowsToScan(FULLSCAN_1121_2039), T2, "PvE", "Horde", "Boris")
 local price, stock = expected(FULLSCAN_1121_2039, 4306)
@@ -418,8 +420,9 @@ readings(t0 + 9000, 15000, 480000)
 A.Check(t0 + 9000 + 86401)
 local staleText = A.Explain(robeAlert, t0 + 9000 + 86401)
 ok(#notified == 2 and robeAlert.last == "craft" and A.State(robeAlert, t0 + 9000 + 86401) == "stale"
-  and staleText:find("^Crafter ou vendre la Robe of Winter Night : données trop vieilles %(Robe of Winter Night, Bolt of Runecloth"),
-  "releves trop vieux : donnees trop vieilles, ni annonce ni bascule " .. staleText)
+  and staleText:find("^Crafter ou vendre la Robe of Winter Night : données trop vieilles %(Robe of Winter Night, Essence of Undeath")
+  and staleText:find("Sources : Bolt of Runecloth : Auctionator, aujourd'hui ; Felcloth : Auctionator, aujourd'hui.", 1, true),
+  "releves trop vieux : donnees trop vieilles, ni annonce ni bascule ; Bolt et Felcloth relus sur Auctionator " .. staleText)
 -- back to sell: announced again
 A.Check(t0 + 9060)
 ok(#notified == 3 and notified[3] == robeAlert.name and robeAlert.last == "sell", "retour a vendre : annonce dans l'autre sens")
