@@ -202,7 +202,8 @@ local before = #said
 vim("alertes")
 local listed = table.concat(said, "\n", before + 1)
 ok(listed:find("2 Alertes", 1, true)
-  and listed:find("1. Vends la soie : [Silk Cloth].prix > 1s50 — ", 1, true)
+  and listed:find("1. Vends la soie (Formule libre) — ", 1, true)
+  and listed:find("    Prix de Silk Cloth > 1 pa 50 pc : vraie (1 pa 90 pc).", 1, true)
   and listed:find("vraie|r, 1|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 90|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t", 1, true)
   and listed:find("2. Stock", 1, true) and listed:find("(désactivée)", 1, true) and listed:find("fausse|r, 32592", 1, true),
   "/vim alertes : liste numerotee, etat, valeur en or\n" .. listed)
@@ -221,11 +222,12 @@ local banner
 for _, f in ipairs(frames) do if f.frameName == "VepIndustriesMarketAlertBanner" then banner = f end end
 before = #said
 local first = #timers + 1
+local EXPLAINED = "Essence of Water est passée au-dessus de 7 po 50 pa (7 po 52 pa)."
 local okNotify, e2 = pcall(uiNotify, { { alert = { name = "Vends les essences", text = "[7080].prix > 7g50" },
-  values = { { value = 75210, kind = "money" } } } })
+  values = { { value = 75210, kind = "money" } }, text = EXPLAINED } })
 ok(okNotify and banner and banner:IsShown() and sounds[#sounds] == 8959 and #said == before + 1
-  and lastSaid():find("Vends les essences", 1, true) and lastSaid():find("[Essence of Water].prix > 7g50", 1, true),
-  "notificateur de l'UI : ligne dans le chat, bandeau affiche, son " .. tostring(e2) .. " " .. lastSaid())
+  and lastSaid():find("Vends les essences", 1, true) and lastSaid():find(EXPLAINED, 1, true),
+  "notificateur de l'UI : ligne dans le chat avec l'Explication, bandeau affiche, son " .. tostring(e2) .. " " .. lastSaid())
 for k = first, #timers do timers[k]() end
 ok(not banner:IsShown(), "bandeau masque apres quelques secondes")
 
@@ -293,7 +295,8 @@ A.Add("Essences", "[Essence of Water].prix > 3g ET [Essence of Water].stock > 10
 before = #said
 vim("alertes")
 listed = table.concat(said, "\n", before + 1)
-ok(listed:find("[Robe of Winter Night].prix * 0.95 - 4 * [Essence of Water].prix - 15g < 0 — ", 1, true)
+ok(listed:find("1. Robe pas rentable (Formule libre) — ", 1, true)
+  and listed:find("Prix de Robe of Winter Night × 0,95 - 4 × prix de Essence of Water - 15 po < 0 : vraie (-2 po 50 pa).", 1, true)
   and listed:find("vraie|r, -2|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 50|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t", 1, true)
   and listed:find("vraie|r, 4|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t · 20", 1, true),
   "/vim alertes : valeur de la formule en or, une valeur par comparaison\n" .. listed)
@@ -376,7 +379,7 @@ local a1 = A.List()[1]
 ok(#A.List() == 1 and a1.name == "Essences" and a1.text == "[7080].prix > 3g" and a1.enabled and P.name.text == ""
   and P.condition.text == "", "onglet : Ajouter stocke l'Alerte et vide les champs")
 ok(P.rows[1].title.text:find("1. Essences — ", 1, true) and P.rows[1].title.text:find("vraie", 1, true)
-  and P.rows[1].text.text:find("[Essence of Water].prix > 3g", 1, true) and P.rows[1].check.checked == true
+  and P.rows[1].text.text:find("Prix de Essence of Water > 3 po : vraie (4 po).", 1, true) and P.rows[1].check.checked == true
   and P.rows[2].check:IsShown() == false, "onglet : la liste montre l'Alerte, son etat et sa Condition")
 -- the example
 P.example:Click()
@@ -423,3 +426,143 @@ vim("alerte Robe chère : [Robe of Winter Night].prix > 20g")
 ok(P.rows[2].title.text and P.rows[2].title.text:find("2. Robe chère", 1, true), "onglet : Alerte ajoutee par commande listee")
 local okBack, e4 = pcall(function() GM.ShowTab("trend"); GM.ShowItem(7080, true) end)
 ok(okBack, "retour a l'onglet Tendance " .. tostring(e4))
+
+
+---------------------------------------------------------------- Crafter ou vendre, Explication, Alerte robe (#75)
+for id, name in pairs({ [14048] = "Bolt of Runecloth", [14256] = "Felcloth", [12808] = "Essence of Undeath",
+  [14341] = "Rune Thread" }) do NAMES[name], IDS[id] = id, name end
+-- the Alerte robe: added once at the first load, not again after it is deleted
+VepIndustriesMarketDB = {}
+fire("ADDON_LOADED", "VepIndustriesMarket")
+local seeded = A.List()[1]
+ok(#A.List() == 1 and seeded.name == "Robe of Winter Night ou ses ingrédients" and seeded.type == "craft"
+  and seeded.enabled == true and seeded.craft.item == 14136 and #seeded.craft.ingredients == 5
+  and seeded.text == "[14136].prix * 0.95 - 10 * [14048].prix - 12 * [14256].prix - 4 * [12808].prix - 4 * [7080].prix"
+    .. " - 1 * [14341].prix > 0", "Alerte robe creee active au premier chargement : " .. tostring(seeded and seeded.text))
+fire("ADDON_LOADED", "VepIndustriesMarket")
+ok(#A.List() == 1 and A.Seed() == 0, "Alerte robe pas recreee au chargement suivant")
+A.Remove(1)
+fire("ADDON_LOADED", "VepIndustriesMarket")
+ok(#A.List() == 0, "Alerte robe supprimee : pas recreee")
+local seeds = VepIndustriesMarketDB.alertSeeds
+VepIndustriesMarketDB = { alertSeeds = seeds }
+A.Seed()
+ok(#A.List() == 0, "drapeau garde dans la sauvegarde : liste vide, pas recreee")
+
+-- known Dernier relevés: Robe 48 po; Bolt, Felcloth 1 po 50 pa, Undeath 2 po, Water 1 po 50 pa, Rune Thread 90 pa:
+-- ingredients 479000 c, the Robe brings 480000 x 0.95 = 456000 c: -2 po 30 pa, sell
+VepIndustriesMarketDB = {}
+notified = {}
+local function readings(at, bolt, robe)
+  local items = { [14048] = { tier(bolt, 1, 50, 3) }, [14256] = { tier(15000, 1, 50, 3) }, [12808] = { tier(20000, 1, 9, 3) },
+    [7080] = { tier(15000, 1, 9, 3) }, [14341] = { tier(9000, 1, 9, 3) } }
+  if robe then items[14136] = { tier(robe, 1, 2, 3) } end
+  M.Ingest(items, at, "PvE", "Horde", "Boris")
+end
+A.Seed()
+local robeAlert = A.List()[1]
+local t0 = NOW - 20 * 3600
+readings(t0, 15000, 480000)
+local cs, cv = A.State(robeAlert, t0 + 60)
+ok(cs == "sell" and cv[1].value == -23000 and cv[1].kind == "money", "crafter ou vendre : marge -2 po 30 pa -> vendre " .. tostring(cv[1].value))
+A.Check(t0 + 60)
+local SELL = "Vends tes ingrédients : une Robe of Winter Night (48 po) rapporte 2 po 30 pa de moins que ses ingrédients vendus séparément."
+ok(#notified == 1 and notified[1] == robeAlert.name and robeAlert.last == "sell", "premier calcul : vendre, annonce")
+ok(A.Explain(robeAlert, t0 + 60) == SELL, "Explication vendre : " .. A.Explain(robeAlert, t0 + 60))
+readings(t0 + 1800, 15000, 480000)
+A.Check(t0 + 1860)
+ok(#notified == 1, "toujours vendre : pas de nouvelle annonce")
+-- Bolt at 86 pa: ingredients 415000 c, +4 po 10 pa, craft
+readings(t0 + 3600, 8600, 480000)
+local fired = A.Check(t0 + 3660)
+local CRAFT = "Crafte la Robe of Winter Night : elle rapporte 4 po 10 pa de plus que ses ingrédients."
+ok(#notified == 2 and robeAlert.last == "craft" and fired[1].state == "craft" and fired[1].values[1].value == 41000
+  and fired[1].text == CRAFT, "bascule vers crafter : annoncee avec son Explication " .. tostring(fired[1] and fired[1].text))
+readings(t0 + 5400, 8600, 480000)
+A.Check(t0 + 5460)
+ok(#notified == 2, "toujours crafter : pas de nouvelle annonce")
+-- the Robe not listed: pas en vente, nothing changes
+readings(t0 + 7200, 8600, nil)
+A.Check(t0 + 7260)
+ok(#notified == 2 and robeAlert.last == "craft" and A.State(robeAlert, t0 + 7260) == "missing"
+  and A.Explain(robeAlert, t0 + 7260) == "Crafter ou vendre la Robe of Winter Night : pas en vente (Robe of Winter Night).",
+  "objet fabrique pas en vente : ni annonce ni bascule " .. A.Explain(robeAlert, t0 + 7260))
+-- readings too old (an ingredient without a recent Dernier relevé nor fixed price): données trop vieilles
+readings(t0 + 9000, 15000, 480000)
+A.Check(t0 + 9000 + 86401)
+local staleText = A.Explain(robeAlert, t0 + 9000 + 86401)
+ok(#notified == 2 and robeAlert.last == "craft" and A.State(robeAlert, t0 + 9000 + 86401) == "stale"
+  and staleText:find("^Crafter ou vendre la Robe of Winter Night : données trop vieilles %(Robe of Winter Night, Bolt of Runecloth"),
+  "releves trop vieux : donnees trop vieilles, ni annonce ni bascule " .. staleText)
+-- back to sell: announced again
+A.Check(t0 + 9060)
+ok(#notified == 3 and notified[3] == robeAlert.name and robeAlert.last == "sell", "retour a vendre : annonce dans l'autre sens")
+-- a fixed price: the ingredient no longer read at the auction house
+local fixed = A.Save({ name = "Robe, essences du vendeur", type = "craft", craft = { item = 14136, ingredients = {
+  { item = 7080, qty = 4, price = 10000 }, { item = 14341, qty = 1 } } } })
+local fa = A.List()[fixed]
+local fs1, fv1 = A.State(fa, t0 + 9060)
+readings(t0 + 10800, 15000, 480000)
+VepIndustriesMarketDB.fullScan.items[7080] = nil -- Essence of Water no longer in sale
+local fs2, fv2 = A.State(fa, t0 + 10860)
+ok(fa.text == "[14136].prix * 0.95 - 4 * 1po - 1 * [14341].prix > 0" and fs1 == "craft" and fv1[1].value == 456000 - 40000 - 9000
+  and fs2 == "craft" and fv2[1].value == fv1[1].value, "prix fixe : ingredient lu a son prix fixe, meme absent de l'HV " .. fa.text)
+ok(A.State(fa, t0 + 10860 + 86401) == "stale", "prix fixe : les autres objets restent soumis au Dernier releve")
+ok(select(2, A.Save({ name = "x", type = "craft", craft = { item = 14136, ingredients = {} } })) == "ajoute au moins un ingrédient"
+  and select(2, A.Save({ name = "x", type = "craft", craft = { ingredients = { { item = 7080, qty = 1 } } } })) == "choisis l'objet fabriqué (shift-clic)"
+  and select(2, A.Save({ name = "x", type = "craft", craft = { item = 14136, ingredients = { { item = 7080, qty = 1.5 } } } }))
+    == "ingrédient 1 : quantité invalide (un nombre entier, ex. 4)", "crafter ou vendre : recette incomplete refusee en francais")
+
+-- Seuil: Explication for each state, the same result as the equivalent formula
+VepIndustriesMarketDB = {}
+M.Ingest({ [7080] = { tier(78000, 1, 20, 3) }, [4306] = { tier(100, 1, 50, 3) } }, NOW - 3600, "PvE", "Horde", "Boris")
+local function seuil(lines, note)
+  local i = A.Save({ name = "Seuil", type = "threshold", lines = lines, note = note })
+  return A.List()[i]
+end
+local up = seuil({ { item = 7080, field = "prix", cmp = ">", value = 75000 } })
+local down = seuil({ { item = 7080, field = "prix", cmp = "<", value = 75000 } })
+ok(up.text == "[7080].prix > 7po50pa" and A.State(up, NOW) == true and A.State(down, NOW) == false,
+  "Seuil construit par champs -> Condition " .. up.text)
+ok(A.Explain(up, NOW) == "Essence of Water est passée au-dessus de 7 po 50 pa (7 po 80 pa)."
+  and A.Explain(down, NOW) == "Essence of Water n'est pas en dessous de 7 po 50 pa (7 po 80 pa).",
+  "Explication Seuil vraie / fausse : " .. A.Explain(up, NOW) .. " / " .. A.Explain(down, NOW))
+local both = seuil({ { item = 7080, field = "stock", cmp = ">", value = 10 },
+  { item = 4306, field = "prix", cmp = "=", value = 100, join = "ou" } }, "  pour mes sacs  ")
+ok(A.Explain(both, NOW) == "Le stock de Essence of Water est passé au-dessus de 10 (20) ou Silk Cloth est à 1 pa (1 pa)."
+  and both.note == "pour mes sacs", "Explication Seuil a deux lignes OU, note perso gardee : " .. A.Explain(both, NOW))
+ok(A.Explain(up, NOW + 86400) == "Essence of Water au-dessus de 7 po 50 pa : données trop vieilles.",
+  "Explication Seuil sans donnees recentes : " .. A.Explain(up, NOW + 86400))
+local verdictLine = seuil({ { item = 7080, field = "verdict", cmp = "=", value = "demand" } })
+ok(A.Explain(verdictLine, NOW) == "Le verdict de Essence of Water égal à Demande : données insuffisantes.",
+  "Explication Seuil verdict non fiable : " .. A.Explain(verdictLine, NOW))
+ok(select(2, A.Save({ name = "x", type = "threshold", lines = { { item = 7080, field = "verdict", cmp = ">", value = "demand" } } }))
+    == "le verdict se compare avec « égal à »"
+  and select(2, A.Save({ name = "x", type = "threshold", lines = { { field = "prix", cmp = ">", value = 1 } } }))
+    == "choisis un objet (shift-clic)", "Seuil incomplet refuse en francais")
+-- Formule libre: the formula rewritten with the names, its state and values
+local formula = A.List()[A.Add("Formule", "[Essence of Water].prix * 2 >= 15g ET [4306].stock < 100", "à revoir")]
+ok(A.Explain(formula, NOW) == "Prix de Essence of Water × 2 ≥ 15 po ET stock de Silk Cloth < 100 : vraie (15 po 60 pa · 50)."
+  and formula.note == "à revoir", "Explication Formule libre vraie, note gardee : " .. A.Explain(formula, NOW))
+ok(A.Explain(formula, NOW + 86400) == "Prix de Essence of Water × 2 ≥ 15 po ET stock de Silk Cloth < 100 : données trop vieilles.",
+  "Explication Formule libre sans donnees recentes : " .. A.Explain(formula, NOW + 86400))
+A.Update(#A.List(), "Formule", "[4306].stock > 100", "à revoir")
+ok(A.List()[#A.List()].note == "à revoir" and A.Explain(A.List()[#A.List()], NOW)
+  == "Stock de Silk Cloth > 100 : fausse (50).", "Formule libre modifiee : note gardee, Explication fausse")
+-- names the game has not loaded yet: "objet <id>"
+ok(A.ItemName(999999) == "objet 999999", "nom pas encore charge : objet <id>")
+-- /vim alertes, the tab's rows (text and hover) show the Explication and the note
+before = #said
+vim("alertes")
+listed = table.concat(said, "\n", before + 1)
+ok(listed:find("2. Seuil (Seuil) — ", 1, true) and listed:find("Essence of Water n'est pas en dessous de 7 po 50 pa (7 po 80 pa).", 1, true)
+  and listed:find("Note : pour mes sacs", 1, true), "/vim alertes : type, Explication et note\n" .. listed)
+GM.ShowTab("alerts")
+local tip = {}
+local addLine = GameTooltip.AddLine
+GameTooltip.AddLine = function(_, text) tip[#tip + 1] = text end
+local okHover, e5 = pcall(rawget(P.rows[3].hover, "OnEnter"), P.rows[3].hover)
+GameTooltip.AddLine = addLine
+ok(okHover and P.rows[1].text.text:find("Essence of Water est passée au-dessus de 7 po 50 pa", 1, true)
+  and table.concat(tip, "\n"):find("Note : pour mes sacs", 1, true) and table.concat(tip, "\n"):find("Silk Cloth est à 1 pa", 1, true),
+  "onglet : Explication dans la ligne, Explication et note au survol " .. tostring(e5) .. "\n" .. table.concat(tip, "\n"))

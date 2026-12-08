@@ -1,8 +1,9 @@
 -- VepIndustriesMarket alerts (#67): Conditions on items written by the player, checked after each full scan and each
 -- Comparison received in game and kept. An Alerte fires once when its Condition turns true, and again only after its
--- Condition was evaluated false. No UI: A.Notify, the notifier, is set by UI.lua (chat, banner, sound) and replaced
--- in the tests. Saved in VepIndustriesMarketDB.alerts = { { name, text, enabled, fired } } (the whole account), the
--- Condition as text with item IDs ("[7080]"), shown with item names (A.Display) and parsed again when checked.
+-- Condition was evaluated false; a Crafter ou vendre (#74) fires each time the better option changes. No UI: A.Notify,
+-- the notifier, is set by UI.lua (chat, banner, sound) and replaced in the tests. Saved in VepIndustriesMarketDB.alerts
+-- = { { name, type, text, lines / craft, note, enabled, fired, last } } (the whole account), the Condition as text with
+-- item IDs ("[7080]"), shown with item names (A.Display, A.Explain) and parsed again when checked.
 local GM = VepIndustriesMarket
 local M = GM.Market
 GM.Alerts = GM.Alerts or {}
@@ -375,31 +376,233 @@ local function list()
 end
 local function trim(s) return (tostring(s or ""):match("^%s*(.-)%s*$")) end
 
--- the saved Alertes, in order
-function A.List() return VepIndustriesMarketDB and VepIndustriesMarketDB.alerts or {} end
+---------------------------------------------------------------- names, amounts and values as text
+-- English name of item `id` from the game's cache; "objet <id>" while the game has not loaded it yet (asked for: the
+-- UI draws again on GET_ITEM_INFO_RECEIVED)
+function A.ItemName(id)
+    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+    if not name then
+        local info = C_Item and C_Item.GetItemInfo or GetItemInfo
+        if info then name = info(id) end
+    end
+    if name then return name end
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    return "objet " .. tostring(id)
+end
 
--- adds Alerte `name` on Condition `text`, active: its index, or nil, the error
-function A.Add(name, text)
-    name = trim(name)
+-- 23000 -> "2 po 30 pa", 480000 -> "48 po", 350 -> "3 pa 50 pc": to the pa from 1 po on, signed
+function A.MoneyText(c)
+    if c == nil then return "?" end
+    local sign = c < 0 and "-" or ""
+    c = math.floor(math.abs(c) + 0.5)
+    if c >= 10000 then
+        local pa = math.floor(c / 100 + 0.5)
+        local g, s = math.floor(pa / 100), pa % 100
+        return sign .. string.format("%d po", g) .. (s > 0 and string.format(" %d pa", s) or "")
+    end
+    local s, cu = math.floor(c / 100), c % 100
+    if s > 0 then return sign .. string.format("%d pa", s) .. (cu > 0 and string.format(" %d pc", cu) or "") end
+    return sign .. string.format("%d pc", cu)
+end
+
+-- an amount in copper as a Condition writes it: 75000 -> "7po50pa"
+local function moneyCode(c)
+    local neg = c < 0
+    c = math.floor(math.abs(c) + 0.5)
+    local g, s, cu = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    local out = (g > 0 and string.format("%dpo", g) or "") .. (s > 0 and string.format("%dpa", s) or "")
+        .. (cu > 0 and string.format("%dpc", cu) or "")
+    return (neg and "-" or "") .. (out == "" and "0pc" or out)
+end
+-- a plain number as a Condition writes it: 12.5 -> "12.5"
+local function numberCode(v)
+    if v == math.floor(v) then return string.format("%d", v) end
+    return (string.format("%.4f", v):gsub("0+$", ""))
+end
+-- 2.5 -> "2,5"
+local function decimal(v)
+    if v == math.floor(v) then return string.format("%d", v) end
+    return (string.format("%.2f", v):gsub("0+$", ""):gsub("%.", ","))
+end
+
+-- verdicts as the player reads them
+A.VERDICTS = { demand = "Demande", stable = "Stable", saturated = "Saturé" }
+-- kind of number of each value (prix, stock...), for the UI
+A.KINDS = FIELDS
+
+-- value `v` of kind `kind` (A.Evaluate) as text, without colours: amounts in po / pa / pc
+function A.ValueText(v, kind)
+    if v == nil then return "?" end
+    if kind == "verdict" then return A.VERDICTS[v] or tostring(v) end
+    if kind == "money" then return A.MoneyText(v) end
+    if kind == "count" then return string.format("%d", math.floor(v + 0.5)) end
+    if kind == "perDay" then return decimal(math.floor(v * 10 + 0.5) / 10) .. "/jour" end
+    if kind == "percent" then return string.format("%+d %%", math.floor(v + 0.5)) end
+    return decimal(math.floor(v * 100 + 0.5) / 100)
+end
+
+-- an amount typed in a field for value `field` -> number (copper for an amount; a plain number there counts in po),
+-- or nil, the error
+function A.ParseAmount(text, field)
+    local s = tostring(text or ""):gsub("%s+", ""):gsub(",", ".")
+    if s == "" then return nil, "montant manquant" end
+    local neg = s:sub(1, 1) == "-"
+    if neg then s = s:sub(2) end
+    local ok, v, money, after = pcall(number, s, 1)
+    if not ok or after ~= #s + 1 or after == 1 then return nil, "montant illisible « " .. trim(text) .. " » : ex. 7po50, 120" end
+    if FIELDS[field] == "money" then
+        if not money then v = v * 10000 end
+    elseif money then
+        return nil, "pas de po / pa / pc pour « " .. field .. " »"
+    end
+    return neg and -v or v
+end
+
+-- number `v` of value `field` as typed in its field: 75000 -> "7po50pa" for an amount, "12,5" otherwise
+function A.AmountText(v, field)
+    if v == nil then return "" end
+    if FIELDS[field] == "money" then return moneyCode(v) end
+    return (numberCode(v):gsub("%.", ","))
+end
+
+---------------------------------------------------------------- the types of Alerte: Seuil, Crafter ou vendre
+-- an Alerte keeps its type and fields; a Seuil and a Crafter ou vendre are written as a Condition (a.text), evaluated
+-- as any other
+A.TYPES = { threshold = "Seuil", craft = "Crafter ou vendre", formula = "Formule libre" }
+-- the directions of a Seuil line
+A.DIRECTIONS = { { ">", "au-dessus de" }, { "<", "en dessous de" }, { "=", "égal à" } }
+local DIRECTION = {}
+for _, d in ipairs(A.DIRECTIONS) do DIRECTION[d[1]] = d[2] end
+-- the values of an item, in menu order, with their name in a menu
+A.FIELD_ORDER = { { "prix", "prix" }, { "stock", "stock" }, { "ventes", "ventes / jour" }, { "verdict", "verdict" },
+    { "tendance", "tendance (%)" }, { "valeur", "valeur / jour" } }
+-- the auction house's cut on a sale: a crafted item brings its price × CRAFT_CUT
+A.CRAFT_CUT = 0.95
+
+-- lines of a Seuil -> Condition text, or nil, the error. Line: { item, field, cmp, value, join = "et" / "ou" (from
+-- the second) }; value: copper for an amount, a verdict key for the verdict
+local function thresholdText(lines)
+    if type(lines) ~= "table" or not lines[1] then return nil, "ajoute au moins une ligne" end
+    local out = {}
+    for k, l in ipairs(lines) do
+        local where = #lines > 1 and string.format("ligne %d : ", k) or ""
+        if not tonumber(l.item) then return nil, where .. "choisis un objet (shift-clic)" end
+        if not FIELDS[l.field] then return nil, where .. "choisis une valeur" end
+        if not DIRECTION[l.cmp] then return nil, where .. "choisis un sens" end
+        local v
+        if l.field == "verdict" then
+            if l.cmp ~= "=" then return nil, where .. "le verdict se compare avec « égal à »" end
+            if not A.VERDICTS[l.value] then return nil, where .. "choisis Demande, Stable ou Saturé" end
+            v = A.VERDICTS[l.value]
+        else
+            if type(l.value) ~= "number" then return nil, where .. "montant manquant" end
+            v = FIELDS[l.field] == "money" and moneyCode(l.value) or numberCode(l.value)
+        end
+        if k > 1 then out[#out + 1] = l.join == "ou" and "OU" or "ET" end
+        out[#out + 1] = string.format("[%d].%s %s %s", l.item, l.field, l.cmp, v)
+    end
+    return table.concat(out, " ")
+end
+
+-- a recipe -> Condition text (its value: the margin of crafting), or nil, the error. Recipe: { item, ingredients =
+-- { { item, qty, price = fixed price in copper or nil } } }
+local function craftText(c)
+    if type(c) ~= "table" or not tonumber(c.item) then return nil, "choisis l'objet fabriqué (shift-clic)" end
+    local ings = c.ingredients
+    if type(ings) ~= "table" or not ings[1] then return nil, "ajoute au moins un ingrédient" end
+    local out = { string.format("[%d].prix * %s", c.item, numberCode(A.CRAFT_CUT)) }
+    for k, g in ipairs(ings) do
+        if not tonumber(g.item) then return nil, string.format("ingrédient %d : choisis un objet (shift-clic)", k) end
+        local q = tonumber(g.qty)
+        if not q or q <= 0 or q ~= math.floor(q) then
+            return nil, string.format("ingrédient %d : quantité invalide (un nombre entier, ex. 4)", k)
+        end
+        if g.price ~= nil and (type(g.price) ~= "number" or g.price < 0) then
+            return nil, string.format("ingrédient %d : prix fixe invalide", k)
+        end
+        out[#out + 1] = string.format("- %d * %s", q, g.price and moneyCode(g.price) or string.format("[%d].prix", g.item))
+    end
+    return table.concat(out, " ") .. " > 0"
+end
+
+local function copy(t)
+    if type(t) ~= "table" then return t end
+    local c = {}
+    for k, v in pairs(t) do c[k] = copy(v) end
+    return c
+end
+
+-- spec { name, type, text (Formule libre), lines (Seuil), craft (Crafter ou vendre), note } -> a new Alerte (not
+-- saved), or nil, the error
+function A.Build(spec)
+    local name = trim(spec.name)
     if name == "" then return nil, "donne un nom à l'Alerte" end
-    local cond, err = A.Parse(text)
+    local kind = spec.type or "formula"
+    local a = { name = name, type = kind }
+    local note = trim(spec.note)
+    if note ~= "" then a.note = note end
+    local text, err
+    if kind == "threshold" then
+        text, err = thresholdText(spec.lines)
+        a.lines = copy(spec.lines)
+    elseif kind == "craft" then
+        text, err = craftText(spec.craft)
+        a.craft = copy(spec.craft)
+    elseif kind == "formula" then
+        text = spec.text
+    else
+        return nil, "type d'Alerte inconnu"
+    end
+    if not text then return nil, err end
+    local cond
+    cond, err = A.Parse(text)
     if not cond then return nil, err end
+    a.text = cond.text
+    return a
+end
+
+-- the fields of Alerte `a` as a spec for A.Build (a copy)
+function A.Spec(a)
+    return { name = a.name, type = a.type or "formula", text = a.text, lines = copy(a.lines), craft = copy(a.craft),
+        note = a.note }
+end
+
+-- saves spec (A.Build) as a new active Alerte, or in place of Alerte `i` (it keeps its active box; a new Condition is
+-- armed again): its index, or nil, the error
+function A.Save(spec, i)
+    local a, err = A.Build(spec)
+    if not a then return nil, err end
     local alerts = list()
-    alerts[#alerts + 1] = { name = name, text = cond.text, enabled = true, fired = false }
+    if i then
+        local old = alerts[i]
+        if not old then return nil, "pas d'Alerte n° " .. tostring(i) end
+        a.enabled = old.enabled
+        if old.text == a.text and (old.type or "formula") == a.type then
+            a.fired, a.last = old.fired, old.last
+        else
+            a.fired = false
+        end
+        alerts[i] = a
+        return i
+    end
+    a.enabled, a.fired = true, false
+    alerts[#alerts + 1] = a
     return #alerts
 end
 
--- changes the name and Condition of Alerte `i`: true, or nil, the error. A new Condition is armed again.
-function A.Update(i, name, text)
-    local a = list()[i]
-    if not a then return nil, "pas d'Alerte n° " .. tostring(i) end
-    name = trim(name)
-    if name == "" then return nil, "donne un nom à l'Alerte" end
-    local cond, err = A.Parse(text)
-    if not cond then return nil, err end
-    if cond.text ~= a.text then a.fired = false end
-    a.name, a.text = name, cond.text
-    return true
+-- the saved Alertes, in order
+function A.List() return VepIndustriesMarketDB and VepIndustriesMarketDB.alerts or {} end
+
+-- adds Alerte `name` on Condition `text` (Formule libre), active: its index, or nil, the error
+function A.Add(name, text, note)
+    return A.Save({ name = name, type = "formula", text = text, note = note })
+end
+
+-- changes Alerte `i` into Formule libre `name` on Condition `text`: true, or nil, the error. A new Condition is armed
+-- again.
+function A.Update(i, name, text, note)
+    local ok, err = A.Save({ name = name, type = "formula", text = text, note = note }, i)
+    return ok and true, err
 end
 
 -- removes Alerte `i`: the removed one, nil when there is none
@@ -415,28 +618,169 @@ function A.SetEnabled(i, on)
     return a ~= nil
 end
 
--- state and values of Alerte `a` at time `now` (see A.Evaluate); nil, the error when its Condition no longer parses
+-- state and values of Alerte `a` at time `now` (see A.Evaluate); a Crafter ou vendre is "craft" (its margin > 0) or
+-- "sell" instead of true / false, its value the margin. nil, the error when its Condition no longer parses.
 function A.State(a, now, ctx)
     local cond, err = A.Parse(a.text)
     if not cond then return nil, err end
-    return A.Evaluate(cond, now, ctx)
+    local state, values = A.Evaluate(cond, now, ctx)
+    if a.type == "craft" and type(state) == "boolean" then state = state and "craft" or "sell" end
+    return state, values
 end
 
--- the notifier: { { alert, values }, ... } of the Alertes that just fired; UI.lua sets it
+---------------------------------------------------------------- Explication
+A.STATE_TEXT = { stale = "données trop vieilles", missing = "pas en vente", unreliable = "données insuffisantes" }
+-- the subject of a Seuil line: its text (%s: the item's name), its verb (singular or plural), the participle
+local SUBJECT = {
+    prix = { "%s", "est", "passée" },
+    stock = { "le stock de %s", "est", "passé" },
+    ventes = { "les ventes de %s", "sont", "passées" },
+    tendance = { "la tendance du prix de %s", "est", "passée" },
+    valeur = { "la valeur vendue par jour de %s", "est", "passée" },
+    verdict = { "le verdict de %s", "est" },
+}
+local function capital(s) return (s:gsub("^%l", string.upper)) end
+
+-- one line of a Seuil: its sentence (without capital nor full stop) at time `now`
+local function lineText(l, now, ctx)
+    local sub = SUBJECT[l.field]
+    local subject = string.format(sub[1], A.ItemName(l.item))
+    local kind = FIELDS[l.field]
+    local target = l.field == "verdict" and (A.VERDICTS[l.value] or "?") or A.ValueText(l.value, kind)
+    local cond = A.Parse(thresholdText({ l }) or "")
+    local state, values = "stale", {}
+    if cond then state, values = A.Evaluate(cond, now, ctx) end
+    local now_ = values[1] and A.ValueText(values[1].value, kind) or "?"
+    if A.STATE_TEXT[state] then
+        return string.format("%s %s %s : %s", subject, DIRECTION[l.cmp], target, A.STATE_TEXT[state])
+    end
+    local neg = state ~= true and (sub[2] == "sont" and "ne sont pas" or "n'est pas")
+    if l.field == "verdict" then
+        return string.format("%s %s %s", subject, neg or sub[2], target) .. (neg and " (" .. now_ .. ")" or "")
+    end
+    if l.cmp == "=" then
+        return string.format("%s %s à %s (%s)", subject, neg or sub[2], target, now_)
+    end
+    return string.format("%s %s %s (%s)", subject, neg or sub[2] .. " " .. sub[3], DIRECTION[l.cmp] .. " " .. target, now_)
+end
+
+-- the Condition `text` rewritten to read: "[7080].prix > 7g50" -> "prix de Essence of Water > 7 po 50 pa"
+local REWRITE = { ["<="] = "≤", [">="] = "≥", ["*"] = "×", ["/"] = "÷" }
+function A.Readable(text)
+    local ok, toks = pcall(tokenize, text)
+    if not ok then return text end
+    local out = {}
+    for _, t in ipairs(toks) do
+        local w
+        if t.kind == "item" then w = t.field .. " de " .. A.ItemName(t.id)
+        elseif t.kind == "num" then w = t.money and A.MoneyText(t.value) or decimal(t.value)
+        elseif t.kind == "verdict" then w = A.VERDICTS[t.value]
+        elseif t.kind == "and" then w = "ET"
+        elseif t.kind == "or" then w = "OU"
+        elseif t.kind == "open" then w = "("
+        elseif t.kind == "close" then w = ")"
+        else w = REWRITE[t.op] or t.op end
+        out[#out + 1] = w
+    end
+    return (table.concat(out, " "):gsub("%( ", "("):gsub(" %)", ")"))
+end
+
+-- the recipe's items that keep it from being compared: names of those too old (or never seen), of those not in sale
+local function craftGaps(c, now, ctx)
+    local stale, missing = {}, {}
+    local function check(id)
+        local r = ctx.reading(id)
+        if not r or r.time < now - A.MAX_AGE then stale[#stale + 1] = A.ItemName(id)
+        elseif not r.price then missing[#missing + 1] = A.ItemName(id) end
+    end
+    check(c.item)
+    for _, g in ipairs(c.ingredients) do if not g.price then check(g.item) end end
+    return stale, missing
+end
+
+-- the Explication of Alerte `a` at time `now`: a French sentence from its type and the values of the moment
+function A.Explain(a, now, ctx)
+    ctx = ctx or context(now)
+    local state, values = A.State(a, now, ctx)
+    if state == nil then return "Condition illisible : " .. tostring(values) end
+    if a.type == "craft" then
+        local c = a.craft
+        local name = A.ItemName(c.item)
+        if state == "craft" then
+            return string.format("Crafte la %s : elle rapporte %s de plus que ses ingrédients.", name,
+                A.MoneyText(values[1].value))
+        elseif state == "sell" then
+            local r = ctx.reading(c.item)
+            local margin = values[1].value
+            return string.format("Vends tes ingrédients : une %s (%s) rapporte %s ses ingrédients vendus séparément.",
+                name, A.MoneyText(r and r.price), margin == 0 and "autant que"
+                    or A.MoneyText(-margin) .. " de moins que")
+        end
+        local stale, missing = craftGaps(c, now, ctx)
+        local gaps = state == "stale" and stale or missing
+        return string.format("Crafter ou vendre la %s : %s (%s).", name, A.STATE_TEXT[state] or tostring(state),
+            table.concat(gaps, ", "))
+    elseif a.type == "threshold" then
+        local out = {}
+        for k, l in ipairs(a.lines) do
+            if k > 1 then out[#out + 1] = l.join == "ou" and "ou" or "et" end
+            out[#out + 1] = lineText(l, now, ctx)
+        end
+        return capital(table.concat(out, " ")) .. "."
+    end
+    local shown = {} -- the values of a Condition evaluated only
+    if type(state) == "boolean" then
+        for k, v in ipairs(values) do shown[k] = A.ValueText(v.value, v.kind) end
+    end
+    local word = state == true and "vraie" or state == false and "fausse" or A.STATE_TEXT[state] or tostring(state)
+    return capital(A.Readable(a.text)) .. " : " .. word .. (shown[1] and " (" .. table.concat(shown, " · ") .. ")" or "") .. "."
+end
+
+---------------------------------------------------------------- the Alerte added at the first load
+A.SEEDS = {
+    robe = { name = "Robe of Winter Night ou ses ingrédients", type = "craft", craft = { item = 14136, ingredients = {
+        { item = 14048, qty = 10 }, { item = 14256, qty = 12 }, { item = 12808, qty = 4 }, { item = 7080, qty = 4 },
+        { item = 14341, qty = 1 } } } },
+}
+
+-- adds, once for the account, each Alerte of A.SEEDS (VepIndustriesMarketDB.alertSeeds): deleted, it does not come
+-- back. Returns how many were added.
+function A.Seed()
+    local db = VepIndustriesMarketDB
+    db.alertSeeds = db.alertSeeds or {}
+    local added = 0
+    for key, spec in pairs(A.SEEDS) do
+        if not db.alertSeeds[key] then
+            db.alertSeeds[key] = true
+            if A.Save(copy(spec)) then added = added + 1 end
+        end
+    end
+    return added
+end
+
+-- the notifier: { { alert, values, state, text = its Explication }, ... } of the Alertes that just fired; UI.lua sets it
 A.Notify = function() end
 
--- evaluates every active Alerte at time `now`: those turning true while not fired fire (A.Notify, once for all), those
--- evaluated false are armed again; "stale", "missing" and "unreliable" change nothing. Returns the list notified.
+-- evaluates every active Alerte at time `now`. A Seuil or a Formule libre fires when it turns true while not fired,
+-- and is armed again when evaluated false; a Crafter ou vendre fires at its first state "craft" or "sell" and each
+-- time it changes. "stale", "missing" and "unreliable" change nothing. A.Notify once for all; returns the list.
 function A.Check(now)
     local fired, ctx = {}, context(now)
     for _, a in ipairs(A.List()) do
         if a.enabled then
             local state, values = A.State(a, now, ctx)
-            if state == true and not a.fired then
-                a.fired = true
-                fired[#fired + 1] = { alert = a, values = values }
+            local fire = false
+            if a.type == "craft" then
+                if (state == "craft" or state == "sell") and state ~= a.last then
+                    a.last, fire = state, true
+                end
+            elseif state == true and not a.fired then
+                a.fired, fire = true, true
             elseif state == false then
                 a.fired = false
+            end
+            if fire then
+                fired[#fired + 1] = { alert = a, values = values, state = state, text = A.Explain(a, now, ctx) }
             end
         end
     end

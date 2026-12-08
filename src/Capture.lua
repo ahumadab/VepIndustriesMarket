@@ -152,6 +152,7 @@ f:SetScript("OnEvent", function(_, event, arg)
         VepIndustriesMarketDB.errors = {}
         VepIndustriesMarketDB.dataFile = nil -- this session's, set when the auction house opens
         VepIndustriesMarketDB.snaps = nil -- raw probe snapshots of 0.1.0 (~14 MB each)
+        GM.Alerts.Seed() -- the Alertes given at the first load (#74), once
     elseif event == "PLAYER_LOGIN" then
         local A = Auctionator
         if A and A.EventBus and A.FullScan and A.FullScan.Events then
