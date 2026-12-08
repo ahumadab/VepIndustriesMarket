@@ -13,10 +13,16 @@ local A = GM.Alerts
 A.MAX_AGE = 86400
 
 -- value of an item -> kind of number it gives (UI.lua formats each kind): prix and stock from the Dernier relevé,
--- the others from Market.Report
+-- the others from Market.Report, the last four TSM's (#87). Keys without capitals nor accents, as a Condition is
+-- read (plain); FIELD_CODE: how a Condition writes those that have capitals.
 local FIELDS = { prix = "money", stock = "count", ventes = "perDay", verdict = "verdict", tendance = "percent",
-    valeur = "money" }
-local FIELD_LIST = "prix, stock, ventes, verdict, tendance ou valeur"
+    valeur = "money", prixregion = "money", ventesregion = "perDay", tauxvente = "rate", prixmarche = "money" }
+local FIELD_CODE = { prixregion = "prixRegion", ventesregion = "ventesRegion", tauxvente = "tauxVente",
+    prixmarche = "prixMarche" }
+-- TSM's values (Sources.TSM) behind the last four
+local TSM_FIELD = { prixregion = "regionSaleAvg", ventesregion = "regionSoldPerDay", tauxvente = "regionSaleRate",
+    prixmarche = "market" }
+local FIELD_LIST = "prix, stock, ventes, verdict, tendance, valeur, prixRegion, ventesRegion, tauxVente ou prixMarche"
 -- copper per unit of an amount: 7g50, 70s, 1g20s5c, 15po
 local MONEY = { g = 10000, po = 10000, s = 100, pa = 100, c = 1, pc = 1 }
 -- words: ET / OU, and the verdicts (accents dropped, any case)
@@ -286,16 +292,22 @@ local function context(now)
     return ctx
 end
 
--- value of item `id`'s field from Market.Report; marks ctx.unreliable when not reliable (or absent)
+-- value of item `id`'s field from Market.Report; marks ctx.unreliable when not reliable (or absent). A verdict on
+-- TSM's sales counts as reliable: the Prix du moment's stock against the region's sales.
 local function reported(ctx, id, field)
     local r = ctx.report(id)
     local v
     if field == "tendance" then
         v = r.trend.price and math.floor(r.trend.price * 10000 + 0.5) / 100 -- in %, to the hundredth
+    elseif TSM_FIELD[field] then
+        v = r.tsm and r.tsm[TSM_FIELD[field]]
+        if v and field == "tauxvente" then v = v * 100 end -- in %
+    elseif field == "verdict" then
+        if r.verdict ~= "none" then v = r.verdict end
+        if r.source == "trend" then ctx.unreliable = true end
     else
         if field == "ventes" then v = r.estimatedSalesPerDay
-        elseif field == "valeur" then v = r.goldPerDay
-        elseif r.verdict ~= "none" then v = r.verdict end
+        elseif field == "valeur" then v = r.goldPerDay end
         if r.confidence ~= "high" then ctx.unreliable = true end
     end
     if v == nil then ctx.unreliable = true end
@@ -447,6 +459,8 @@ end
 A.VERDICTS = { demand = "Demande", stable = "Stable", saturated = "Saturé" }
 -- kind of number of each value (prix, stock...), for the UI
 A.KINDS = FIELDS
+-- value `field` as a Condition writes it: "prixregion" -> "prixRegion"
+function A.FieldCode(field) return FIELD_CODE[field] or field end
 
 -- value `v` of kind `kind` (A.Evaluate) as text, without colours: amounts in po / pa / pc
 function A.ValueText(v, kind)
@@ -456,6 +470,7 @@ function A.ValueText(v, kind)
     if kind == "count" then return GM.Market.Int(math.floor(v + 0.5)) end
     if kind == "perDay" then return decimal(math.floor(v * 10 + 0.5) / 10) .. "/jour" end
     if kind == "percent" then return string.format("%+d %%", math.floor(v + 0.5)) end
+    if kind == "rate" then return decimal(math.floor(v * 10 + 0.5) / 10) .. " %" end
     return decimal(math.floor(v * 100 + 0.5) / 100)
 end
 
@@ -493,7 +508,8 @@ local DIRECTION = {}
 for _, d in ipairs(A.DIRECTIONS) do DIRECTION[d[1]] = d[2] end
 -- the values of an item, in menu order, with their name in a menu
 A.FIELD_ORDER = { { "prix", "prix" }, { "stock", "stock" }, { "ventes", "ventes / jour" }, { "verdict", "verdict" },
-    { "tendance", "tendance (%)" }, { "valeur", "valeur / jour" } }
+    { "tendance", "tendance (%)" }, { "valeur", "valeur / jour" }, { "prixregion", "prix région (TSM)" },
+    { "ventesregion", "ventes région (TSM)" }, { "tauxvente", "taux de vente (TSM)" }, { "prixmarche", "prix marché (TSM)" } }
 -- the auction house's cut on a sale: a crafted item brings its price × CRAFT_CUT
 A.CRAFT_CUT = 0.95
 
@@ -517,7 +533,7 @@ local function thresholdText(lines)
             v = FIELDS[l.field] == "money" and moneyCode(l.value) or numberCode(l.value)
         end
         if k > 1 then out[#out + 1] = l.join == "ou" and "OU" or "ET" end
-        out[#out + 1] = string.format("[%d].%s %s %s", l.item, l.field, l.cmp, v)
+        out[#out + 1] = string.format("[%d].%s %s %s", l.item, A.FieldCode(l.field), l.cmp, v)
     end
     return table.concat(out, " ")
 end
@@ -666,7 +682,14 @@ local SUBJECT = {
     tendance = { "la tendance du prix de %s", "est", "passée" },
     valeur = { "la valeur vendue par jour de %s", "est", "passée" },
     verdict = { "le verdict de %s", "est" },
+    prixregion = { "le prix de vente moyen dans la région (TSM) de %s", "est", "passé" },
+    ventesregion = { "les ventes dans la région (TSM) de %s", "sont", "passées" },
+    tauxvente = { "le taux de vente (TSM) de %s", "est", "passé" },
+    prixmarche = { "la valeur de marché (TSM) de %s", "est", "passée" },
 }
+-- the values a Condition rewritten to read names otherwise than by their code
+local READABLE = { prixregion = "prix région (TSM)", ventesregion = "ventes région (TSM)", tauxvente = "taux de vente (TSM)",
+    prixmarche = "prix marché (TSM)" }
 local function capital(s) return (s:gsub("^%l", string.upper)) end
 
 -- one line of a Seuil: its sentence (without capital nor full stop) at time `now`
@@ -700,7 +723,7 @@ function A.Readable(text)
     local out = {}
     for _, t in ipairs(toks) do
         local w
-        if t.kind == "item" then w = t.field .. " de " .. A.ItemName(t.id)
+        if t.kind == "item" then w = (READABLE[t.field] or t.field) .. " de " .. A.ItemName(t.id)
         elseif t.kind == "num" then w = t.money and A.MoneyText(t.value) or decimal(t.value)
         elseif t.kind == "verdict" then w = A.VERDICTS[t.value]
         elseif t.kind == "and" then w = "ET"

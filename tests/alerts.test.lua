@@ -53,7 +53,7 @@ local function err(text) local c, msg, pos = A.Parse(text) return not c and msg 
 ok(err("[Silk Cloth].prix >") == "objet ou nombre attendu (position 20) @20", "erreur : valeur manquante en fin " .. err("[Silk Cloth].prix >"))
 ok(err("[Silk Cloth]prix > 1") == "« .prix », « .stock »... attendu après l'objet (position 13) @13",
   "erreur : valeur de l'objet manquante " .. err("[Silk Cloth]prix > 1"))
-ok(err("[Silk Cloth].cours > 1") == "valeur inconnue « cours » : prix, stock, ventes, verdict, tendance ou valeur (position 14) @14",
+ok(err("[Silk Cloth].cours > 1") == "valeur inconnue « cours » : prix, stock, ventes, verdict, tendance, valeur, prixRegion, ventesRegion, tauxVente ou prixMarche (position 14) @14",
   "erreur : valeur inconnue " .. err("[Silk Cloth].cours > 1"))
 ok(err("[Felcloth].prix > 1") == "objet inconnu : fais un shift-clic dessus (position 1) @1",
   "erreur : objet absent du cache refuse " .. err("[Felcloth].prix > 1"))

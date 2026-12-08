@@ -151,8 +151,17 @@ P.cancel:Click()
 ok(P.list:IsShown() and #A.List() == 2, "Annuler : retour a la liste, rien change")
 
 ---------------------------------------------------------------- Formule libre: insert buttons and help
+-- where each value button is placed (SetPoint's offsets recorded)
+for _, b in ipairs(P.values) do b.SetPoint = function(self, _, _, _, x, y) self.x, self.y = x, y end end
 P.new:Click()
 P.types.formula:Click()
+local inside, rowsOf, nRows = true, {}, 0
+for _, b in ipairs(P.values) do
+  if b.x + b.width > P.width then inside = false end
+  if not rowsOf[b.y] then rowsOf[b.y], nRows = true, nRows + 1 end
+end
+ok(#P.values == 10 and inside and nRows == 2 and P.values[7].insert == ".prixRegion " and P.values[10].insert == ".prixMarche ",
+  "Formule libre : 10 boutons de valeur dans la largeur, sur deux lignes, valeurs TSM ecrites comme la Condition")
 ok(P.condition:IsShown() and P.values[1]:IsShown() and P.operators[1]:IsShown() and not P.helpText:IsShown(),
   "Formule libre : champ, boutons d'insertion, aide cachee " .. tostring(P.condition:IsShown()) .. tostring(P.values[1]:IsShown())
   .. tostring(P.operators[1]:IsShown()) .. tostring(P.helpText:IsShown()))

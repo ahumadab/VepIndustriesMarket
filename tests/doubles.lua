@@ -202,3 +202,24 @@ function rowsToScan(rows)
   end
   return scan
 end
+
+-- TradeSkillMaster's public API (TSM_API, TradeSkillMaster/App/API.lua) over `data` ({ [itemID] = { [source] = value as
+-- AppData stores it } }, fixtures/tsm.lua): GetCustomPriceValue(source or "source * 1000", "i:<id>") as TSM evaluates
+-- it, the number sources divided by 1000 (AuctionDBConfig.lua), the result rounded to a whole number and nil for 0
+-- (CustomString Object.lua); calls recorded in TSM_CALLS. useTSM(nil) unloads TSM.
+local TSM_NUMBER = { DBRegionSoldPerDay = true, DBRegionSaleRate = true }
+function useTSM(data)
+  if not data then TSM_API = nil return end
+  TSM_CALLS = {}
+  TSM_API = { GetCustomPriceValue = function(expr, itemString)
+    TSM_CALLS[#TSM_CALLS + 1] = expr .. " " .. itemString
+    local source, times = expr:match("^(%w+)$"), 1
+    if not source then source, times = expr:match("^(%w+) %* (%d+)$") end
+    local id = tonumber(tostring(itemString):match("^i:(%d+)$"))
+    local raw = source and id and data[id] and data[id][source]
+    if not raw then return nil, "no value" end
+    local v = math.floor((TSM_NUMBER[source] and raw / 1000 or raw) * tonumber(times) + 0.5)
+    if v == 0 then return nil, "no value" end
+    return v
+  end }
+end
