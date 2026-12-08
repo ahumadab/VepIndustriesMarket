@@ -120,6 +120,14 @@ CreateFrame = function(kind, name)
   f.Hide = function() shown = false end
   f.SetScript = function(self, script, fn) rawset(self, script, fn) end
   f.SetSize = function(self, w, h) self.width, self.height = w, h end
+  -- edit boxes, buttons and check buttons: their text, focus and check recorded; Click runs OnClick
+  f.SetText = function(self, s) self.text = s end
+  f.GetText = function(self) return self.text end
+  f.Insert = function(self, s) self.text = (self.text or "") .. s end
+  f.HasFocus = function(self) return self.focus == true end
+  f.SetChecked = function(self, on) self.checked = on and true or false end
+  f.GetChecked = function(self) return self.checked end
+  f.Click = function(self) local fn = rawget(self, "OnClick"); if fn then fn(self, "LeftButton") end end
   -- font strings measuring their text: 6 px per visible character, 14 px per line
   f.CreateFontString = function()
     local fs = stub("fontstring")
