@@ -113,3 +113,18 @@ _Code_: `condition` (`Alerts.Parse`, `Alerts.Evaluate`)
 Pour un objet, le plus récent entre le Scan complet stocké et les Comparaisons gardées de la faction du joueur (son prix minimum et son stock à la fin de la Comparaison) ; un relevé qui ne liste pas l'objet dit qu'il n'est pas en vente. Trop vieux au-delà de 24 h : une Alerte qui en dépend ne se déclenche pas (« données trop vieilles »).
 _Avoid_: Dernier scan, dernier prix, cours
 _Code_: `Market.LastReading`
+
+**Type d'Alerte**:
+Forme sous laquelle le joueur décrit une Alerte : **Seuil** (une valeur d'un objet au-dessus, en dessous ou égale à un montant, lignes reliées par ET / OU), **Crafter ou vendre** (un objet fabriqué et ses ingrédients avec leur quantité, prix fixe facultatif par ingrédient) ou **Formule libre** (une Condition écrite à la main). Seuil et Crafter ou vendre s'écrivent en Condition et s'évaluent comme elle.
+_Avoid_: Mode, catégorie
+_Code_: `type` (`"threshold"`, `"craft"`, `"formula"`)
+
+**Crafter ou vendre**:
+Alerte qui compare le prix d'un objet fabriqué après la taxe de l'hôtel des ventes (× 0,95) à la somme de ses ingrédients (quantité × prix fixe, sinon Prix minimum du Dernier relevé) : « crafter » si la marge est positive, « vendre les ingrédients » sinon. Elle prévient au premier calcul puis à chaque changement de meilleure option ; données trop vieilles ou objet pas en vente ne changent rien.
+_Avoid_: Recette rentable, profit
+_Code_: `craft` (états `"craft"` / `"sell"`, `last` : le dernier annoncé)
+
+**Explication**:
+Phrase française générée pour une Alerte à partir de son type et des valeurs du moment (ex. « Crafte la Robe of Winter Night : elle rapporte 4 po 10 pa de plus que ses ingrédients. »), affichée dans `/vim alertes`, l'onglet Alertes et le bandeau, suivie de la note perso du joueur s'il en a écrit une.
+_Avoid_: Description, résumé
+_Code_: `Alerts.Explain` (`note`)

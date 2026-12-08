@@ -424,6 +424,8 @@ local STATE = {
     stale = { "données trop vieilles", TEXT.bad },
     missing = { "pas en vente", TEXT.bad },
     unreliable = { "données insuffisantes", TEXT.bad },
+    craft = { "crafter", TEXT.good },
+    sell = { "vendre les ingrédients", TEXT.neutral },
 }
 local BANNER_SECONDS = 8
 
@@ -452,28 +454,32 @@ function GM.AlertStateText(state, values)
     return hex(s[2]) .. s[1] .. "|r, " .. GM.AlertValues(values)
 end
 
--- banner at the top of the screen: the Alerte's name (or how many fired), the detail under it
+-- an Alerte's Explication, then its note in grey
+function GM.AlertExplanation(a, now)
+    return AL.Explain(a, now or time()) .. (a.note and "  " .. hex(TEXT.muted) .. "Note : " .. a.note .. "|r" or "")
+end
+
+-- banner at the top of the screen: the Alerte's name (or how many fired), its Explication under it
 local banner = CreateFrame("Frame", "VepIndustriesMarketAlertBanner", UIParent)
 banner:SetSize(700, 90); banner:SetPoint("TOP", UIParent, "TOP", 0, -150); banner:SetFrameStrata("HIGH")
 banner:Hide()
 local bannerTitle = banner:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
 bannerTitle:SetPoint("TOP", banner, "TOP", 0, 0)
 local bannerDetail = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-bannerDetail:SetPoint("TOP", bannerTitle, "BOTTOM", 0, -6)
+bannerDetail:SetPoint("TOP", bannerTitle, "BOTTOM", 0, -6); bannerDetail:SetWidth(680)
 local bannerShown = 0 -- the latest banner's number: an older one's timer does not hide it
 
 -- Alerts.Notify: a chat line per Alerte, one banner for all, the raid warning sound
 AL.Notify = function(fired)
     local lines = {}
     for i, f in ipairs(fired) do
-        local values = GM.AlertValues(f.values)
-        GM.Say(hex(TITLE) .. "Alerte|r « " .. f.alert.name .. " » : " .. values .. "  " .. hex(TEXT.muted)
-            .. AL.Display(f.alert.text) .. "|r")
-        lines[i] = f.alert.name .. " : " .. values
+        local text = f.text or AL.Explain(f.alert, time())
+        GM.Say(hex(TITLE) .. "Alerte|r « " .. f.alert.name .. " » : " .. text)
+        lines[i] = f.alert.name .. " : " .. text
     end
     if #fired == 1 then
         bannerTitle:SetText(hex(TITLE) .. fired[1].alert.name .. "|r")
-        bannerDetail:SetText(GM.AlertValues(fired[1].values) .. "\n" .. hex(TEXT.muted) .. AL.Display(fired[1].alert.text) .. "|r")
+        bannerDetail:SetText(fired[1].text or AL.Explain(fired[1].alert, time()))
     else
         bannerTitle:SetText(hex(TITLE) .. #fired .. " Alertes|r")
         bannerDetail:SetText(table.concat(lines, "\n"))
@@ -494,8 +500,9 @@ local function listAlerts()
     if not alerts[1] then return GM.Say("aucune Alerte. " .. ALERT_USAGE) end
     GM.Say(#alerts .. (#alerts > 1 and " Alertes :" or " Alerte :"))
     for i, a in ipairs(alerts) do
-        GM.Say(string.format("%d. %s%s : %s — %s", i, a.name, a.enabled and "" or hex(TEXT.muted) .. " (désactivée)|r",
-            AL.Display(a.text), GM.AlertStateText(AL.State(a, now))))
+        GM.Say(string.format("%d. %s%s (%s) — %s", i, a.name, a.enabled and "" or hex(TEXT.muted) .. " (désactivée)|r",
+            AL.TYPES[a.type or "formula"], GM.AlertStateText(AL.State(a, now))))
+        GM.Say("    " .. GM.AlertExplanation(a, now))
     end
 end
 
@@ -599,6 +606,20 @@ for i = 1, ROWS do
     row.text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.text:SetPoint("TOPLEFT", panel, "TOPLEFT", 28, y - 17); row.text:SetWidth(PANEL_W - 210)
     row.text:SetJustifyH("LEFT"); row.text:SetWordWrap(false)
+    -- hovering the row's text shows its whole Explication, note and Condition
+    row.hover = CreateFrame("Button", nil, panel)
+    row.hover:SetPoint("TOPLEFT", panel, "TOPLEFT", 28, y); row.hover:SetSize(PANEL_W - 210, ROW_H - 4)
+    row.hover:SetScript("OnEnter", function(self)
+        local a = AL.List()[i]
+        if not a then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(a.name, TITLE[1], TITLE[2], TITLE[3])
+        GameTooltip:AddLine(AL.Explain(a, time()), 1, 1, 1, true)
+        if a.note then GameTooltip:AddLine("Note : " .. a.note, TEXT.neutral[1], TEXT.neutral[2], TEXT.neutral[3], true) end
+        GameTooltip:AddLine(AL.Display(a.text), TEXT.muted[1], TEXT.muted[2], TEXT.muted[3], true)
+        GameTooltip:Show()
+    end)
+    row.hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
     row.edit = button("Modifier", 74, "TOPRIGHT", panel, "TOPRIGHT", -88, y)
     row.delete = button("Supprimer", 84, "TOPRIGHT", panel, "TOPRIGHT", 0, y)
     row.check:SetScript("OnClick", function(self)
@@ -631,7 +652,9 @@ function refreshList()
             row.check:SetChecked(a.enabled)
             row.title:SetText(string.format("%d. %s — %s", i, a.name, a.enabled and GM.AlertStateText(AL.State(a, now))
                 or hex(TEXT.muted) .. "désactivée|r"))
-            row.text:SetText(hex(TEXT.muted) .. AL.Display(a.text) .. "|r")
+            row.text:SetText(hex(TEXT.muted) .. AL.Explain(a, now) .. "|r")
+            -- the formula field edits a Formule libre only
+            row.edit:SetEnabled((a.type or "formula") == "formula")
         end
     end
     moreFS:SetText(#alerts > ROWS and string.format("… et %d autres : /vim alertes", #alerts - ROWS) or "")
@@ -641,6 +664,15 @@ end
 function GM.RefreshAlerts()
     if panel:IsShown() then refreshList() end
 end
+
+-- item names the game loads later ("objet <id>" until then): the list drawn again, at most once per second
+local namesFrame, namesPending = CreateFrame("Frame"), false
+namesFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+namesFrame:SetScript("OnEvent", function()
+    if namesPending or not panel:IsShown() then return end
+    namesPending = true
+    C_Timer.After(1, function() namesPending = false; GM.RefreshAlerts() end)
+end)
 
 condBox:SetScript("OnTextChanged", refreshLive)
 condBox:SetScript("OnEnterPressed", function() addBtn:Click() end)

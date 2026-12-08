@@ -155,7 +155,7 @@ ok(none[1] == 0 and none[2] == 0, "fenetre : objet sans ventes estimees -> aucun
 VepIndustriesMarket.ShowItem(4306, true)
 local columns = {}
 for _, fr in ipairs(frames) do
-  if rawget(fr, "OnEnter") then columns[#columns + 1] = fr end
+  if rawget(fr, "OnEnter") and rawget(fr, "index") then columns[#columns + 1] = fr end
 end
 local function hover(daysAgo)
   local col = columns[#columns - daysAgo]
