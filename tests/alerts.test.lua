@@ -1,6 +1,7 @@
 -- Alertes (Alerts.lua, #67): Conditions parsed; evaluated on the Dernier relevé of real full scans and of a real
 -- Comparison received; fired once through a fake notifier after a full scan (Capture.lua) and a Comparison received
--- in game (Exchange.lua); /vim alerte, /vim alertes, /vim alerte suppr; the Alertes tab of the /vim window.
+-- in game (Exchange.lua); /vim alerte, /vim alertes, /vim alerte suppr; Crafter ou vendre, Seuil, Explication and the
+-- Alerte robe (#75). The Alertes tab of the /vim window: alerts-ui.test.lua.
 dofile("fixtures/realdata.lua")
 dofile("fixtures/fullscan.lua")
 dofile("fixtures/fullscan-1121-2023.lua")
@@ -347,87 +348,6 @@ A.Check(NOW)
 ok(#notified == 0 and VepIndustriesMarketDB.alerts[1].fired == true and VepIndustriesMarketDB.alerts[2].fired == false,
   "ventes fiables : deja declenchee, pas de nouvelle notification")
 
----------------------------------------------------------------- the Alertes tab of the /vim window (#70)
-VepIndustriesMarketDB = {}
-M.Ingest({ [14136] = { tier(300000, 1, 2, 3) }, [7080] = { tier(40000, 1, 20, 3) } }, NOW - 3600, "PvE", "Horde", "Boris")
-local P = GM.AlertsPanel
-local okTab, e3 = pcall(function() GM.ToggleWindow(true); P.tab:Click() end)
-ok(okTab, "onglet Alertes ouvert " .. tostring(e3))
--- typing in the Condition field: the game calls OnTextChanged at each keystroke
-local function typed(text)
-  P.condition:SetText(text)
-  rawget(P.condition, "OnTextChanged")(P.condition, true)
-  return P.live.text or ""
-end
-local GOLD, SILVER = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t", "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t"
-local live1 = typed("[Essence of Water].prix > 3g")
-local live2 = typed("[Essence of Water].prix > 5g")
-local live3 = typed("[Essence of Water].prix >")
-ok(live1:find("vraie|r, 4" .. GOLD .. " 0" .. SILVER, 1, true) and live2:find("fausse|r, 4" .. GOLD, 1, true)
-  and live3:find("objet ou nombre attendu (position 26)", 1, true),
-  "onglet : la valeur et l'etat suivent la saisie, l'erreur s'affiche\n" .. live1 .. "\n" .. live2 .. "\n" .. live3)
-P.name:SetText("Mauvaise")
-P.add:Click()
-ok(#A.List() == 0 and P.live.text:find("objet ou nombre attendu", 1, true), "onglet : Condition invalide pas ajoutee, erreur affichee")
-P.name:SetText("")
-typed("[Essence of Water].prix > 3g")
-P.add:Click()
-ok(#A.List() == 0 and P.live.text:find("donne un nom", 1, true), "onglet : Alerte sans nom pas ajoutee")
-P.name:SetText("Essences")
-P.add:Click()
-local a1 = A.List()[1]
-ok(#A.List() == 1 and a1.name == "Essences" and a1.text == "[7080].prix > 3g" and a1.enabled and P.name.text == ""
-  and P.condition.text == "", "onglet : Ajouter stocke l'Alerte et vide les champs")
-ok(P.rows[1].title.text:find("1. Essences — ", 1, true) and P.rows[1].title.text:find("vraie", 1, true)
-  and P.rows[1].text.text:find("Prix de Essence of Water > 3 po : vraie (4 po).", 1, true) and P.rows[1].check.checked == true
-  and P.rows[2].check:IsShown() == false, "onglet : la liste montre l'Alerte, son etat et sa Condition")
--- the example
-P.example:Click()
-ok(P.name.text == "Robe ou essences"
-  and P.condition.text == "[Robe of Winter Night].prix * 0.95 - 4 * [Essence of Water].prix - 15g < 0"
-  and P.live.text:find("vraie|r, -2" .. GOLD .. " 50" .. SILVER, 1, true), "onglet : exemple robe ou essences charge, valeur calculee " .. P.live.text)
-P.add:Click()
-ok(#A.List() == 2 and A.List()[2].text == "[14136].prix * 0.95 - 4 * [7080].prix - 15g < 0", "onglet : exemple ajoute")
--- Modifier: the fields take the Alerte, Enregistrer changes it in place
-P.rows[1].edit:Click()
-ok(P.name.text == "Essences" and P.condition.text == "[Essence of Water].prix > 3g" and P.add.text == "Enregistrer"
-  and P.cancel:IsShown(), "onglet : Modifier remplit les champs")
-P.name:SetText("Essences chères")
-typed("[Essence of Water].prix >")
-P.add:Click()
-ok(A.List()[1].text == "[7080].prix > 3g" and A.List()[1].name == "Essences", "onglet : modification invalide refusee, Alerte inchangee")
-typed("[Essence of Water].prix > 5g")
-P.add:Click()
-ok(#A.List() == 2 and A.List()[1].name == "Essences chères" and A.List()[1].text == "[7080].prix > 5g"
-  and P.add.text == "Ajouter" and not P.cancel:IsShown(), "onglet : Enregistrer modifie l'Alerte a sa place")
--- the active box
-P.rows[2].check:SetChecked(false)
-P.rows[2].check:Click()
-ok(A.List()[2].enabled == false and P.rows[2].title.text:find("désactivée", 1, true), "onglet : case decochee -> Alerte desactivee")
-P.rows[2].check:SetChecked(true)
-P.rows[2].check:Click()
-ok(A.List()[2].enabled == true, "onglet : case cochee -> Alerte active")
--- Supprimer
-P.rows[1].delete:Click()
-ok(#A.List() == 1 and A.List()[1].name == "Robe ou essences" and P.rows[1].title.text:find("1. Robe ou essences", 1, true)
-  and not P.rows[2].check:IsShown(), "onglet : Supprimer retire l'Alerte de la liste")
--- shift-click on an item while the Condition field has the focus: its link inserted, the value computed
-typed("")
-P.condition.focus = true
-hooks.InsertLink("|cffffffff|Hitem:7080::::::::60:::::|h[Essence of Water]|h|r")
-P.condition.focus = false
-hooks.InsertLink("|cffffffff|Hitem:14136::::::::60:::::|h[Robe of Winter Night]|h|r")
-ok(P.condition.text == "|cffffffff|Hitem:7080::::::::60:::::|h[Essence of Water]|h|r",
-  "onglet : shift-clic insere le lien dans le champ qui a le focus, seulement lui")
-local live4 = typed(P.condition.text .. ".stock > 10")
-ok(live4:find("vraie|r, 20", 1, true), "onglet : lien insere puis valeur saisie -> valeur calculee " .. live4)
--- /vim alerte while the tab shows: the list follows
-vim("alerte Robe chère : [Robe of Winter Night].prix > 20g")
-ok(P.rows[2].title.text and P.rows[2].title.text:find("2. Robe chère", 1, true), "onglet : Alerte ajoutee par commande listee")
-local okBack, e4 = pcall(function() GM.ShowTab("trend"); GM.ShowItem(7080, true) end)
-ok(okBack, "retour a l'onglet Tendance " .. tostring(e4))
-
-
 ---------------------------------------------------------------- Crafter ou vendre, Explication, Alerte robe (#75)
 for id, name in pairs({ [14048] = "Bolt of Runecloth", [14256] = "Felcloth", [12808] = "Essence of Undeath",
   [14341] = "Rune Thread" }) do NAMES[name], IDS[id] = id, name end
@@ -557,12 +477,3 @@ vim("alertes")
 listed = table.concat(said, "\n", before + 1)
 ok(listed:find("2. Seuil (Seuil) — ", 1, true) and listed:find("Essence of Water n'est pas en dessous de 7 po 50 pa (7 po 80 pa).", 1, true)
   and listed:find("Note : pour mes sacs", 1, true), "/vim alertes : type, Explication et note\n" .. listed)
-GM.ShowTab("alerts")
-local tip = {}
-local addLine = GameTooltip.AddLine
-GameTooltip.AddLine = function(_, text) tip[#tip + 1] = text end
-local okHover, e5 = pcall(rawget(P.rows[3].hover, "OnEnter"), P.rows[3].hover)
-GameTooltip.AddLine = addLine
-ok(okHover and P.rows[1].text.text:find("Essence of Water est passée au-dessus de 7 po 50 pa", 1, true)
-  and table.concat(tip, "\n"):find("Note : pour mes sacs", 1, true) and table.concat(tip, "\n"):find("Silk Cloth est à 1 pa", 1, true),
-  "onglet : Explication dans la ligne, Explication et note au survol " .. tostring(e5) .. "\n" .. table.concat(tip, "\n"))

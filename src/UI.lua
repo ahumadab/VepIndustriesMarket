@@ -415,293 +415,17 @@ else
     end)
 end
 
----------------------------------------------------------------- alerts
-local AL = GM.Alerts
--- an Alerte's state (Alerts.Evaluate): its label and colour
-local STATE = {
-    [true] = { "vraie", TEXT.good },
-    [false] = { "fausse", TEXT.neutral },
-    stale = { "données trop vieilles", TEXT.bad },
-    missing = { "pas en vente", TEXT.bad },
-    unreliable = { "données insuffisantes", TEXT.bad },
-    craft = { "crafter", TEXT.good },
-    sell = { "vendre les ingrédients", TEXT.neutral },
-}
-local BANNER_SECONDS = 8
+---------------------------------------------------------------- tabs of the window (the Alertes tab: AlertsUI.lua)
+-- shared with AlertsUI.lua: the window and the interface constants
+GM.Window, GM.WindowTitle = f, title
+GM.Style = { hex = hex, TEXT = TEXT, TITLE = TITLE, LABEL = LABEL, perDayText = perDayText }
 
--- one value of Alerts.Evaluate as the player reads it: an amount in coins (signed), units, estimated sales per day, a
--- trend in %, a verdict, or a number with a comma
-local function alertValue(v)
-    local x = v.value
-    if x == nil then return "?" end
-    if v.kind == "verdict" then return LABEL[x] or tostring(x) end
-    if v.kind == "money" then return (x < 0 and "-" or "") .. money(math.abs(x)) end
-    if v.kind == "count" then return string.format("%d", math.floor(x + 0.5)) end
-    if v.kind == "perDay" and x >= 0 then return perDayText(x) .. "/jour" end
-    if v.kind == "percent" then return string.format("%+d %%", math.floor(x + 0.5)) end
-    return (string.format("%.2f", x):gsub("%.?0+$", ""):gsub("%.", ","))
-end
-function GM.AlertValues(values)
-    local t = {}
-    for i, v in ipairs(values or {}) do t[i] = alertValue(v) end
-    return table.concat(t, " · ")
-end
-
--- state, values of Alerts.State -> "vraie, 7g 52s"; a Condition that no longer parses (err) told as such
-function GM.AlertStateText(state, values)
-    if state == nil then return hex(TEXT.bad) .. "Condition illisible|r : " .. tostring(values) end
-    local s = STATE[state]
-    return hex(s[2]) .. s[1] .. "|r, " .. GM.AlertValues(values)
-end
-
--- an Alerte's Explication, then its note in grey
-function GM.AlertExplanation(a, now)
-    return AL.Explain(a, now or time()) .. (a.note and "  " .. hex(TEXT.muted) .. "Note : " .. a.note .. "|r" or "")
-end
-
--- banner at the top of the screen: the Alerte's name (or how many fired), its Explication under it
-local banner = CreateFrame("Frame", "VepIndustriesMarketAlertBanner", UIParent)
-banner:SetSize(700, 90); banner:SetPoint("TOP", UIParent, "TOP", 0, -150); banner:SetFrameStrata("HIGH")
-banner:Hide()
-local bannerTitle = banner:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
-bannerTitle:SetPoint("TOP", banner, "TOP", 0, 0)
-local bannerDetail = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-bannerDetail:SetPoint("TOP", bannerTitle, "BOTTOM", 0, -6); bannerDetail:SetWidth(680)
-local bannerShown = 0 -- the latest banner's number: an older one's timer does not hide it
-
--- Alerts.Notify: a chat line per Alerte, one banner for all, the raid warning sound
-AL.Notify = function(fired)
-    local lines = {}
-    for i, f in ipairs(fired) do
-        local text = f.text or AL.Explain(f.alert, time())
-        GM.Say(hex(TITLE) .. "Alerte|r « " .. f.alert.name .. " » : " .. text)
-        lines[i] = f.alert.name .. " : " .. text
-    end
-    if #fired == 1 then
-        bannerTitle:SetText(hex(TITLE) .. fired[1].alert.name .. "|r")
-        bannerDetail:SetText(fired[1].text or AL.Explain(fired[1].alert, time()))
-    else
-        bannerTitle:SetText(hex(TITLE) .. #fired .. " Alertes|r")
-        bannerDetail:SetText(table.concat(lines, "\n"))
-    end
-    banner:Show()
-    bannerShown = bannerShown + 1
-    local mine = bannerShown
-    C_Timer.After(BANNER_SECONDS, function() if bannerShown == mine then banner:Hide() end end)
-    if PlaySound then PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master") end
-    GM.RefreshAlerts()
-end
-
-local ALERT_USAGE = "/vim alerte <nom> : <condition> (ex. : /vim alerte Vends les essences : [Essence of Water].prix > 7g50)"
-    .. " | /vim alertes | /vim alerte suppr <n>"
-
-local function listAlerts()
-    local alerts, now = AL.List(), time()
-    if not alerts[1] then return GM.Say("aucune Alerte. " .. ALERT_USAGE) end
-    GM.Say(#alerts .. (#alerts > 1 and " Alertes :" or " Alerte :"))
-    for i, a in ipairs(alerts) do
-        GM.Say(string.format("%d. %s%s (%s) — %s", i, a.name, a.enabled and "" or hex(TEXT.muted) .. " (désactivée)|r",
-            AL.TYPES[a.type or "formula"], GM.AlertStateText(AL.State(a, now))))
-        GM.Say("    " .. GM.AlertExplanation(a, now))
-    end
-end
-
--- /vim alerte <name> : <condition>, /vim alerte suppr <n>
-local function alertCommand(rest)
-    local n = rest:match("^suppr%s+(%d+)%s*$")
-    if n then
-        local a = AL.Remove(tonumber(n))
-        GM.RefreshAlerts()
-        return GM.Say(a and string.format("Alerte « %s » supprimée.", a.name)
-            or "pas d'Alerte n° " .. n .. " : /vim alertes les liste.")
-    end
-    -- the name first: no item link nor bracket before the colon
-    local name, text = rest:match("^([^:|%[]-)%s*:%s*(.-)%s*$")
-    if not name or name == "" or text == "" then return GM.Say(ALERT_USAGE) end
-    local i, err = AL.Add(name, text)
-    if not i then return GM.Say(hex(TEXT.bad) .. "Condition refusée|r : " .. err) end
-    local a = AL.List()[i]
-    GM.Say(string.format("Alerte %d « %s » ajoutée : %s — %s", i, a.name, AL.Display(a.text),
-        GM.AlertStateText(AL.State(a, time()))))
-    GM.RefreshAlerts()
-end
-
----------------------------------------------------------------- alerts tab of the window
--- tabs under the window, as the game's. The tab: name and Condition fields (shift-click inserts an item link), the state and value computed at each
--- keystroke, Ajouter / Enregistrer, the example, and the list of Alertes (active box, Modifier, Supprimer)
-local PANEL_W, PANEL_H, ROW_H, ROWS = 480, 430, 34, 6
-local EXAMPLE_NAME, EXAMPLE = "Robe ou essences", "[14136].prix * 0.95 - 4 * [7080].prix - 15g < 0"
-
+-- tabs under the window, as the game's
 local tabTrend = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 tabTrend:SetSize(90, 22); tabTrend:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 10, 2); tabTrend:SetText("Tendance")
 local tabAlerts = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 tabAlerts:SetSize(90, 22); tabAlerts:SetPoint("LEFT", tabTrend, "RIGHT", 4, 0); tabAlerts:SetText("Alertes")
-
-local panel = CreateFrame("Frame", nil, f)
-panel:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -36); panel:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 10)
-panel:Hide()
-
-local function label(text, y)
-    local fs = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    fs:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, y); fs:SetText(text)
-    return fs
-end
-local function editBox(name, w, y)
-    local e = CreateFrame("EditBox", name, panel, "InputBoxTemplate")
-    e:SetSize(w, 20); e:SetPoint("TOPLEFT", panel, "TOPLEFT", 80, y); e:SetAutoFocus(false); e:SetMaxLetters(2000)
-    e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    return e
-end
-local function button(text, w, ...)
-    local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    b:SetSize(w, 22); b:SetPoint(...); b:SetText(text)
-    return b
-end
-label("Nom", -4)
-local nameBox = editBox("VepIndustriesMarketAlertName", 300, 0)
-label("Condition", -32)
-local condBox = editBox("VepIndustriesMarketAlertCondition", 370, -28)
-local hintAlerts = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-hintAlerts:SetPoint("TOPLEFT", panel, "TOPLEFT", 80, -52)
-hintAlerts:SetText("Shift-clic sur un objet pour l'insérer. prix stock ventes verdict tendance valeur, + - * /, < > =, ET OU")
-local liveFS = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-liveFS:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -72); liveFS:SetWidth(PANEL_W - 28); liveFS:SetJustifyH("LEFT")
-local addBtn = button("Ajouter", 100, "TOPLEFT", panel, "TOPLEFT", 0, -98)
-local cancelBtn = button("Annuler", 80, "LEFT", addBtn, "RIGHT", 6, 0)
-local exampleBtn = button("Exemple : robe ou essences", 190, "TOPRIGHT", panel, "TOPRIGHT", 0, -98)
-cancelBtn:Hide()
-local listFS = label("Alertes", -132)
-local moreFS = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-moreFS:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -150 - ROWS * ROW_H)
-
-local editing -- index of the Alerte in the fields, nil for a new one
-
--- the state and value of the Condition being written, or why it does not parse
-local function refreshLive()
-    local text = condBox:GetText() or ""
-    if text:match("^%s*$") then
-        return liveFS:SetText(hex(TEXT.muted) .. "Écris une Condition, ex. [Essence of Water].prix > 7g50|r")
-    end
-    local cond, err = AL.Parse(text)
-    if not cond then return liveFS:SetText(hex(TEXT.bad) .. err .. "|r") end
-    liveFS:SetText(GM.AlertStateText(AL.Evaluate(cond, time())))
-end
-
-local function clearFields()
-    editing = nil
-    nameBox:SetText(""); condBox:SetText("")
-    addBtn:SetText("Ajouter"); cancelBtn:Hide()
-    refreshLive()
-end
-
-local rows, refreshList = {}, nil
-for i = 1, ROWS do
-    local y = -150 - (i - 1) * ROW_H
-    local row = {}
-    row.check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-    row.check:SetSize(24, 24); row.check:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, y)
-    row.title = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    row.title:SetPoint("TOPLEFT", panel, "TOPLEFT", 28, y - 2); row.title:SetWidth(PANEL_W - 210)
-    row.title:SetJustifyH("LEFT"); row.title:SetWordWrap(false)
-    row.text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.text:SetPoint("TOPLEFT", panel, "TOPLEFT", 28, y - 17); row.text:SetWidth(PANEL_W - 210)
-    row.text:SetJustifyH("LEFT"); row.text:SetWordWrap(false)
-    -- hovering the row's text shows its whole Explication, note and Condition
-    row.hover = CreateFrame("Button", nil, panel)
-    row.hover:SetPoint("TOPLEFT", panel, "TOPLEFT", 28, y); row.hover:SetSize(PANEL_W - 210, ROW_H - 4)
-    row.hover:SetScript("OnEnter", function(self)
-        local a = AL.List()[i]
-        if not a then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(a.name, TITLE[1], TITLE[2], TITLE[3])
-        GameTooltip:AddLine(AL.Explain(a, time()), 1, 1, 1, true)
-        if a.note then GameTooltip:AddLine("Note : " .. a.note, TEXT.neutral[1], TEXT.neutral[2], TEXT.neutral[3], true) end
-        GameTooltip:AddLine(AL.Display(a.text), TEXT.muted[1], TEXT.muted[2], TEXT.muted[3], true)
-        GameTooltip:Show()
-    end)
-    row.hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    row.edit = button("Modifier", 74, "TOPRIGHT", panel, "TOPRIGHT", -88, y)
-    row.delete = button("Supprimer", 84, "TOPRIGHT", panel, "TOPRIGHT", 0, y)
-    row.check:SetScript("OnClick", function(self)
-        AL.SetEnabled(i, self:GetChecked() and true or false)
-        refreshList()
-    end)
-    row.edit:SetScript("OnClick", function()
-        local a = AL.List()[i]
-        if not a then return end
-        editing = i
-        nameBox:SetText(a.name); condBox:SetText(AL.Display(a.text, true))
-        addBtn:SetText("Enregistrer"); cancelBtn:Show()
-        refreshLive()
-    end)
-    row.delete:SetScript("OnClick", function()
-        if not AL.Remove(i) then return end
-        if editing == i then clearFields() elseif editing and editing > i then editing = editing - 1 end
-        refreshList()
-    end)
-    rows[i] = row
-end
-
-function refreshList()
-    local alerts, now = AL.List(), time()
-    listFS:SetText(#alerts == 0 and "Aucune Alerte" or "Alertes")
-    for i, row in ipairs(rows) do
-        local a = alerts[i]
-        for _, part in pairs(row) do if a then part:Show() else part:Hide() end end
-        if a then
-            row.check:SetChecked(a.enabled)
-            row.title:SetText(string.format("%d. %s — %s", i, a.name, a.enabled and GM.AlertStateText(AL.State(a, now))
-                or hex(TEXT.muted) .. "désactivée|r"))
-            row.text:SetText(hex(TEXT.muted) .. AL.Explain(a, now) .. "|r")
-            -- the formula field edits a Formule libre only
-            row.edit:SetEnabled((a.type or "formula") == "formula")
-        end
-    end
-    moreFS:SetText(#alerts > ROWS and string.format("… et %d autres : /vim alertes", #alerts - ROWS) or "")
-end
-
--- the tab's list again, after an Alerte changed elsewhere (command, notification)
-function GM.RefreshAlerts()
-    if panel:IsShown() then refreshList() end
-end
-
--- item names the game loads later ("objet <id>" until then): the list drawn again, at most once per second
-local namesFrame, namesPending = CreateFrame("Frame"), false
-namesFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-namesFrame:SetScript("OnEvent", function()
-    if namesPending or not panel:IsShown() then return end
-    namesPending = true
-    C_Timer.After(1, function() namesPending = false; GM.RefreshAlerts() end)
-end)
-
-condBox:SetScript("OnTextChanged", refreshLive)
-condBox:SetScript("OnEnterPressed", function() addBtn:Click() end)
-addBtn:SetScript("OnClick", function()
-    local ok, err
-    if editing then ok, err = AL.Update(editing, nameBox:GetText(), condBox:GetText())
-    else ok, err = AL.Add(nameBox:GetText(), condBox:GetText()) end
-    if not ok then return liveFS:SetText(hex(TEXT.bad) .. err .. "|r") end
-    clearFields()
-    refreshList()
-end)
-cancelBtn:SetScript("OnClick", clearFields)
-exampleBtn:SetScript("OnClick", function()
-    nameBox:SetText(EXAMPLE_NAME); condBox:SetText(AL.Display(EXAMPLE, true))
-    refreshLive()
-end)
-
--- a shift-click on an item goes into the Condition field while it has the focus (as AceGUI edit boxes do)
-local function insertLink(link)
-    if type(link) == "string" and condBox:HasFocus() then
-        condBox:Insert(link)
-        refreshLive()
-    end
-end
-if ChatFrameUtil and ChatFrameUtil.InsertLink then
-    hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink)
-elseif ChatEdit_InsertLink then
-    hooksecurefunc("ChatEdit_InsertLink", insertLink)
-end
+GM.WindowTabs = { trend = tabTrend, alerts = tabAlerts }
 
 -- shows tab `which` ("trend" or "alerts") of the window
 function GM.ShowTab(which)
@@ -709,22 +433,16 @@ function GM.ShowTab(which)
     local alerts = tab == "alerts"
     for _, part in ipairs({ nameFS, verdictFS, hintFS, graph }) do if alerts then part:Hide() else part:Show() end end
     if alerts then
-        panel:Show()
         title:SetText("VepIndustries Market - alertes")
-        f:SetSize(PANEL_W, PANEL_H)
-        refreshLive(); refreshList()
+        GM.AlertsTab.Show()
     else
-        panel:Hide()
+        GM.AlertsTab.Hide()
         title:SetText("VepIndustries Market - tendance")
         if current then GM.ShowItem(current, true) else fit() end
     end
 end
 tabTrend:SetScript("OnClick", function() GM.ShowTab("trend") end)
 tabAlerts:SetScript("OnClick", function() GM.ShowTab("alerts") end)
-
--- the tab's parts, for the tests
-GM.AlertsPanel = { name = nameBox, condition = condBox, live = liveFS, add = addBtn, cancel = cancelBtn,
-    example = exampleBtn, rows = rows, more = moreFS, tab = tabAlerts, insertLink = insertLink }
 
 ---------------------------------------------------------------- restore + slash
 local ev = CreateFrame("Frame")
@@ -771,11 +489,11 @@ SlashCmdList.VEPINDUSTRIESMARKET = function(arg)
     elseif cmd == "echange" then
         GM.Exchange.Send(rest ~= "" and rest or nil)
     elseif cmd == "alerte" then
-        alertCommand(rest)
+        GM.AlertCommand(rest)
     elseif cmd == "alertes" then
-        listAlerts()
+        GM.ListAlerts()
     else
         GM.Say("/vim (fenêtre) | /vim item <lien> | /vim unpin | /vim tooltip | /vim status | /vim relire"
-            .. " | /vim echange [Prénom-Nom] | " .. ALERT_USAGE)
+            .. " | /vim echange [Prénom-Nom] | " .. GM.ALERT_USAGE)
     end
 end

@@ -25,8 +25,10 @@ if (lua53.length) {
 // CODING_STANDARDS.md, interface constants: every |cff colour code of src/UI.lua comes from hex() and a named colour.
 // Comments are blanked, strings kept; hex()'s own "|cff%02x..." template is the one allowed literal.
 const COMMENT = /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|--\[(=*)\[[\s\S]*?\]\2\]|--[^\n]*/g;
-const ui = readFileSync('../src/UI.lua', 'utf8').replace(COMMENT, (m, str) => str || m.replace(/[^\n]/g, ' '));
-const literals = ui.split('\n').flatMap((line, i) => (/\|cff(?!%02x)/.test(line) ? [`src/UI.lua:${i + 1}: ${line.trim()}`] : []));
+// The same for src/AlertsUI.lua, which takes hex() and the colours from UI.lua (GM.Style).
+const literals = ['UI.lua', 'AlertsUI.lua'].flatMap((file) => readFileSync(`../src/${file}`, 'utf8')
+  .replace(COMMENT, (m, str) => str || m.replace(/[^\n]/g, ' ')).split('\n')
+  .flatMap((line, i) => (/\|cff(?!%02x)/.test(line) ? [`src/${file}:${i + 1}: ${line.trim()}`] : [])));
 if (literals.length) {
   console.error('✗ code couleur écrit en dur, à passer par hex() et une constante :\n' + literals.join('\n'));
   process.exit(1);

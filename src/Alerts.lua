@@ -390,6 +390,16 @@ function A.ItemName(id)
     return "objet " .. tostring(id)
 end
 
+-- itemID of what the player gave for an item: a link (shift-click), "[name]" or an English name the game knows, an
+-- itemID; nil otherwise
+function A.ResolveItem(text)
+    text = trim(text)
+    if text == "" then return nil end
+    local id = text:match("|Hitem:(%d+)") or text:match("^%[?(%d+)%]?$")
+    if id then return tonumber(id) end
+    return resolve(text:match("^%[(.*)%]$") or text)
+end
+
 -- 23000 -> "2 po 30 pa", 480000 -> "48 po", 350 -> "3 pa 50 pc": to the pa from 1 po on, signed
 function A.MoneyText(c)
     if c == nil then return "?" end
@@ -544,10 +554,20 @@ function A.Build(spec)
     local text, err
     if kind == "threshold" then
         text, err = thresholdText(spec.lines)
-        a.lines = copy(spec.lines)
+        if text then
+            a.lines = {}
+            for k, l in ipairs(spec.lines) do
+                a.lines[k] = { item = l.item, field = l.field, cmp = l.cmp, value = l.value, join = k > 1 and (l.join or "et") or nil }
+            end
+        end
     elseif kind == "craft" then
         text, err = craftText(spec.craft)
-        a.craft = copy(spec.craft)
+        if text then
+            a.craft = { item = spec.craft.item, ingredients = {} }
+            for k, g in ipairs(spec.craft.ingredients) do
+                a.craft.ingredients[k] = { item = g.item, qty = g.qty, price = g.price }
+            end
+        end
     elseif kind == "formula" then
         text = spec.text
     else
