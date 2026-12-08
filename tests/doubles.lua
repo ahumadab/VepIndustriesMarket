@@ -110,6 +110,8 @@ local function texture()
   textures[#textures + 1] = t
   return t
 end
+keyboardFocus = nil
+GetCurrentKeyBoardFocus = function() return keyboardFocus end
 CreateFrame = function(kind, name)
   local f = stub(name or kind)
   rawset(f, "frameName", name)
@@ -117,7 +119,15 @@ CreateFrame = function(kind, name)
   local shown = false
   f.IsShown = function() return shown end
   f.Show = function() shown = true end
-  f.Hide = function() shown = false end
+  -- like the game, hiding the edit box with the keyboard focus takes it away
+  f.Hide = function(self) shown = false; if keyboardFocus == self then self.focus, keyboardFocus = false, nil end end
+  f.SetFocus = function(self)
+    if keyboardFocus and keyboardFocus ~= self then keyboardFocus.focus = false end
+    self.focus, keyboardFocus = true, self
+  end
+  f.ClearFocus = function(self) if keyboardFocus == self then keyboardFocus = nil end; self.focus = false end
+  f.SetCursorPosition = function(self, n) self.cursor = n end
+  f.GetCursorPosition = function(self) return self.cursor or #(self.text or "") end
   f.SetScript = function(self, script, fn) rawset(self, script, fn) end
   f.SetSize = function(self, w, h) self.width, self.height = w, h end
   -- edit boxes, buttons and check buttons: their text, focus, check, enabled and highlight recorded; Click runs OnClick

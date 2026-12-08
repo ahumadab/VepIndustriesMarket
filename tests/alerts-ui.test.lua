@@ -42,9 +42,9 @@ end
 local function link(id) return "|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[" .. IDS[id] .. "]|h|r" end
 -- a shift-click on item `id` while `box` has the focus
 local function shift(box, id)
-  box.focus = true
+  box:SetFocus()
   hooks.InsertLink(link(id))
-  box.focus = false
+  box:ClearFocus()
   return P.live.text or ""
 end
 local function has(s, part) return (s or ""):find(part, 1, true) ~= nil end
@@ -91,6 +91,15 @@ ok(L[3].item:IsShown(), "troisieme ligne ajoutee")
 L[3].remove:Click()
 ok(not L[3].item:IsShown() and L[2].item.text == "Silk Cloth" and L[2].amount.text == "10", "ligne retiree, les autres gardees")
 typed(P.name, "Essences ou soie")
+-- typing letter by letter keeps the focus: every keystroke relays out the assistant, which hides and shows the fields
+local function typeKeys(box, s)
+  box:SetFocus(); box:SetText("")
+  for k = 1, #s do box:SetText(s:sub(1, k)); box:SetCursorPosition(k); rawget(box, "OnTextChanged")(box, true) end
+end
+typeKeys(P.name, "Essences ou soie")
+typeKeys(L[1].amount, "7po50")
+ok(L[1].amount:HasFocus() and L[1].amount.text == "7po50" and not P.name:HasFocus(),
+  "saisie lettre par lettre : le champ garde le focus a chaque frappe")
 P.save:Click()
 local seuil = A.List()[1]
 ok(P.list:IsShown() and #A.List() == 1 and seuil.type == "threshold" and seuil.name == "Essences ou soie"
