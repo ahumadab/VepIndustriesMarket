@@ -35,10 +35,64 @@ function S.Auctionator(id, now)
     end
 end
 
+---------------------------------------------------------------- TradeSkillMaster
+-- TSM's AuctionDB values, downloaded by its desktop app, read through its public API as Goonberg Terminal does
+-- (TSM_API.GetCustomPriceValue(source, "i:<itemID>"), TradeSkillMaster/App/API.lua). TSM rounds every value to a whole
+-- number and answers nil for 0 (LibTSMTypes/Source/CustomString/Internal/Object.lua, Evaluate: floor(result + 0.5)).
+-- Its sale rate and sold per day are stored x 1000 and divided back (LibTSMApp/Source/Config/AuctionDBConfig.lua,
+-- RegisterNumberSource): asked x 1000, as TSM's own tooltip does (LibTSMApp/Source/Tooltip/Internal/AuctionDB.lua),
+-- then divided here. DBMarket and DBMinBuyout are the realm's, the DBRegion* sources the whole region's (Forever-EU).
+-- TSM_API does not tell when the app downloaded them: TSM's values are undated.
+local TSM_PRICES = { market = "DBMarket", minBuyout = "DBMinBuyout", regionSaleAvg = "DBRegionSaleAvg" }
+local TSM_NUMBERS = { regionSoldPerDay = "DBRegionSoldPerDay", regionSaleRate = "DBRegionSaleRate" }
+
+-- TSM's API, or nil and its state ("absent", "unknown")
+local function tsmApi()
+    local api = TSM_API
+    if type(api) ~= "table" then return nil, "absent" end
+    if type(api.GetCustomPriceValue) ~= "function" then return nil, "unknown" end
+    return api, "present"
+end
+
+local function tsmValue(api, expr, id)
+    local ok, v = pcall(api.GetCustomPriceValue, expr, "i:" .. id)
+    if ok and type(v) == "number" and v > 0 and v < math.huge then return v end
+end
+
+-- TSM's values for item `id`: { market, minBuyout, regionSaleAvg (copper, per unit), regionSoldPerDay (units sold per
+-- day in the region), regionSaleRate (share of the region's auctions that sold, 0 to 1) }, each nil when TSM has none;
+-- nil without TSM or without any value. Never saved nor shared.
+function S.TSM(id)
+    local api = tsmApi()
+    if not api or not id then return nil end
+    local t, any = {}, false
+    for key, source in pairs(TSM_PRICES) do
+        t[key] = tsmValue(api, source, id)
+        any = any or t[key] ~= nil
+    end
+    for key, source in pairs(TSM_NUMBERS) do
+        local v = tsmValue(api, source .. " * 1000", id)
+        t[key] = v and v / 1000
+        any = any or t[key] ~= nil
+    end
+    return any and t or nil
+end
+
+-- TSM's price of item `id` as a reading of the Prix du moment: the realm's minimum buyout, else its market value;
+-- stock unknown, undated. nil without either.
+function S.TSMReading(id)
+    local t = S.TSM(id)
+    local price = t and (t.minBuyout or t.market)
+    if not price then return nil end
+    return { price = price, source = "tsm", detail = t.minBuyout and "minBuyout" or "market" }
+end
+
 ---------------------------------------------------------------- state of the sources, for /vim status
--- { { name, state } } in order: state "present", "absent" or "unknown" (format non reconnu), and an optional note
+-- { { name, state, note } } in order: state "present", "absent" or "unknown" (format non reconnu), note optional
 function S.Status()
-    return { { name = "Auctionator", state = auctionatorState() } }
+    local _, tsm = tsmApi()
+    return { { name = "Auctionator", state = auctionatorState() },
+        { name = "TSM", state = tsm, note = tsm == "present" and "sans date de téléchargement" or nil } }
 end
 
 ---------------------------------------------------------------- labels
@@ -60,6 +114,7 @@ function S.Label(r, now)
         return "Auctionator, " .. (ago == 0 and "aujourd'hui" or ago == 1 and "hier" or ("il y a " .. ago .. " j"))
     end
     local name = r.source == "scan" and "Scan complet" or r.source == "friend" and ("Comparaison de " .. tostring(r.detail))
+        or r.source == "tsm" and (r.detail == "market" and "TSM, valeur de marché" or "TSM, prix minimum")
         or tostring(r.source)
     if not r.time then return name end
     return name .. ", " .. S.Age(math.max(0, now - r.time))

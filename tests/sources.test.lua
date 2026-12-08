@@ -1,8 +1,9 @@
 -- Sources (#85): the Prix du moment merged from every source (Market.LastReading), its source and age (Sources.Label),
 -- the Alertes reading it, /vim status's Sources line, the tooltip and the window. #86: VIM's full scans and
--- Comparisons, Auctionator's day as a fallback.
+-- Comparisons, Auctionator's day as a fallback. #87: TradeSkillMaster (its public API over its real values).
 dofile("fixtures/realdata.lua")
-local NAMES = { [4306] = "Silk Cloth", [7080] = "Essence of Water" }
+dofile("fixtures/tsm.lua")
+local NAMES = { [4306] = "Silk Cloth", [7080] = "Essence of Water", [14136] = "Robe of Winter Night" }
 C_Item.GetItemNameByID = function(id) return NAMES[id] end
 VepIndustriesMarketDB = {}
 local okLoad, e = pcall(loadAddon)
@@ -128,3 +129,138 @@ vim("status")
 ok(okOdd and said[#said - 1]:find("Auctionator format non reconnu", 1, true),
   "/vim status : Auctionator d'un format inattendu, sans erreur " .. said[#said - 1])
 Auctionator = auctionator
+
+---------------------------------------------------------------- TradeSkillMaster (#87)
+VepIndustriesMarketDB = {}
+local X = GM.Exchange
+ok(S.TSM(7080) == nil and M.LastReading(7080, "Horde", NOW) == nil and M.Report(7080).tsm == nil,
+  "TSM non charge : aucune valeur, sans erreur")
+useTSM(TSM_APPDATA)
+local t = S.TSM(7080)
+ok(t and t.market == 61520 and t.minBuyout == 58050 and t.regionSaleAvg == 62698 and t.regionSoldPerDay == 194.925
+  and t.regionSaleRate == 0.671, "TSM : valeur de marche, prix minimum, prix de vente moyen, ventes par jour (194,925) "
+  .. "et taux de vente (0,671) de la region lus")
+local asked = table.concat(TSM_CALLS, "\n")
+ok(asked:find("DBRegionSoldPerDay * 1000 i:7080", 1, true) and asked:find("DBRegionSaleRate * 1000 i:7080", 1, true)
+  and asked:find("DBMarket i:7080", 1, true), "TSM : nombres demandes x 1000 (TSM arrondit a l'entier), item i:<id>")
+ok(S.TSM(900001) == nil and M.Report(900001).tsm == nil, "objet que TSM ne connait pas : aucune valeur")
+useTSM({ [7080] = { DBMarket = 61520 } })
+t = S.TSM(7080)
+ok(t.market == 61520 and t.minBuyout == nil and t.regionSoldPerDay == nil, "TSM : valeurs absentes laissees vides")
+local r1 = M.LastReading(7080, "Horde", NOW)
+ok(r1.source == "tsm" and r1.price == 61520 and S.Label(r1, NOW) == "TSM, valeur de marché",
+  "sans prix minimum TSM : sa valeur de marche, nommee")
+TSM_API = { GetCustomPriceValue = function() error("TSM interne") end }
+ok(pcall(S.TSM, 7080) and S.TSM(7080) == nil, "TSM qui leve une erreur : ignore, sans erreur")
+useTSM(TSM_APPDATA)
+
+-- the Prix du moment: TSM's minimum buyout, after Auctionator's day, before an old reading
+local r = M.LastReading(7080, "Horde", NOW)
+ok(r.source == "tsm" and r.price == 58050 and r.stock == nil and r.time == nil and S.Label(r, NOW) == "TSM, prix minimum",
+  "ni Scan recent ni Auctionator : prix minimum TSM, sans date ni stock " .. S.Label(r, NOW))
+ok(M.LastReading(4306, "Horde", NOW).source == "auctionator", "Auctionator du jour avant TSM")
+M.Ingest({ [7080] = { tier(75000, 1, 20, 3) }, [14136] = { tier(480000, 1, 2, 3) } }, NOW - 600, "PvE", "Horde", "Boris")
+ok(M.LastReading(7080, "Horde", NOW).source == "scan", "Scan complet recent avant TSM")
+ok(M.LastReading(7080, "Horde", NOW + 86400).source == "tsm", "Scan complet de plus de 24 h : TSM prend le relais")
+
+-- Alertes: prix on TSM, the four new values
+local function eval(text, at)
+  local c, err = A.Parse(text)
+  if not c then return err end
+  local st1, v = A.Evaluate(c, at or NOW + 86400)
+  return st1, v[1] and v[1].value, v[1] and v[1].kind
+end
+local s1, v1 = eval("[7080].prix > 5g")
+ok(s1 == true and v1 == 58050, "Alerte prix sur le prix TSM : evaluee " .. tostring(s1))
+ok(eval("[7080].stock > 1") == "unreliable", "Alerte stock sans stock (TSM) : donnees insuffisantes")
+local ps, pv, pk = eval("[7080].prixRegion > 6g")
+local vs, vv, vk = eval("[7080].ventesRegion > 100")
+local ts, tv, tk = eval("[7080].tauxVente > 50")
+local ms, mv, mk = eval("[7080].prixMarché > 6g")
+ok(ps == true and pv == 62698 and pk == "money" and vs == true and vv == 194.925 and vk == "perDay"
+  and ts == true and math.abs(tv - 67.1) < 1e-9 and tk == "rate" and ms == true and mv == 61520 and mk == "money",
+  string.format("Alertes prixRegion %s, ventesRegion %s, tauxVente %s, prixMarche %s", tostring(pv), tostring(vv),
+    tostring(tv), tostring(mv)))
+ok(eval("[7080].tauxvente < 50") == false and eval("[900001].prixRegion > 1") == "unreliable"
+  and eval("[900001].ventesRegion > 1") == "unreliable", "valeur TSM absente : donnees insuffisantes ; casse indifferente")
+ok(A.ValueText(67.1, "rate") == "67,1 %" and A.ValueText(194.925, "perDay") == "194,9/jour", "taux de vente en %")
+local seuilI = A.Save({ name = "Région", type = "threshold", lines = { { item = 7080, field = "prixregion", cmp = ">", value = 60000 },
+  { item = 7080, field = "tauxvente", cmp = "<", value = 50, join = "ou" } } })
+local seuil = A.List()[seuilI]
+ok(seuil.text == "[7080].prixRegion > 6po OU [7080].tauxVente < 50" and A.Explain(seuil, NOW)
+  == "Le prix de vente moyen dans la région (TSM) de Essence of Water est passé au-dessus de 6 po (6 po 27 pa) ou le "
+  .. "taux de vente (TSM) de Essence of Water n'est pas en dessous de 50 % (67,1 %).",
+  "Seuil sur des valeurs TSM : Condition et Explication " .. tostring(seuil.text) .. " / " .. A.Explain(seuil, NOW))
+local formulaI = A.Add("Marché", "[7080].prixMarche - [7080].prix > 0")
+ok(A.Explain(A.List()[formulaI], NOW + 86400) == "Prix marché (TSM) de Essence of Water - prix de Essence of Water > 0 : "
+  .. "vraie (34 pa 70 pc). Source : TSM, prix minimum.", "Formule sur TSM : Explication, prix sur TSM nomme "
+  .. A.Explain(A.List()[formulaI], NOW + 86400))
+
+-- verdict: VIM's reliable estimated sales first, otherwise TSM's region sales against the Prix du moment's stock
+local rep = M.Report(14136) -- fresh scan: 2 listed, 1,729 sold a day in the region: 1,2 day
+ok(rep.verdict == "demand" and rep.source == "tsm" and rep.salesPerDay == 1.729,
+  "sans ventes VIM fiables : verdict sur les ventes TSM de la region (2 en stock, 1,7/jour) -> demande " .. rep.verdict)
+M.Ingest({ [7080] = { tier(75000, 1, 20, 3) }, [14136] = { tier(480000, 1, 20, 3) } }, NOW - 300, "PvE", "Horde", "Boris")
+rep = M.Report(14136)
+ok(rep.verdict == "saturated" and rep.source == "tsm", "20 en stock pour 1,7/jour : sature, source TSM")
+ok(M.Report(7080).verdict == "demand" and M.Report(7080).source == "tsm", "20 en stock pour 195/jour : demande "
+  .. M.Report(7080).verdict)
+useTSM(nil)
+ok(M.Report(14136).source == "trend", "TSM decharge : verdict de la tendance")
+useTSM(TSM_APPDATA)
+VepIndustriesMarketDB = {}
+local t0, t2 = NOW - 86400, NOW - 3600
+local before, after = { [14136] = { tier(480000, 1, 30, 3) } }, { [14136] = { tier(480000, 1, 29, 3) } }
+M.Ingest(before, t0, "PvE", "Horde", "Boris"); M.Ingest(after, t0 + 3600, "PvE", "Horde", "Boris")
+M.Ingest(before, t2, "PvE", "Horde", "Boris"); M.Ingest(after, t2 + 3600, "PvE", "Horde", "Boris")
+rep = M.Report(14136)
+ok(rep.source == "sales" and rep.confidence == "high" and rep.verdict == "demand" and rep.salesPerDay == rep.estimatedSalesPerDay,
+  "ventes VIM fiables : prioritaires sur TSM " .. rep.source)
+ok(eval("[14136].verdict = Demande", NOW) == true, "Alerte verdict : evaluee")
+
+-- tooltip and window: the region's sales beside ours, the verdict's source
+VepIndustriesMarketDB = {}
+M.Ingest({ [14136] = { tier(480000, 1, 2, 3) } }, NOW - 600, "PvE", "Horde", "Boris")
+tip = tooltipOf(14136)
+ok(tip:find("|cffffd100Verdict|r || |cff4cff4cDemande|r |cff9d9d9d(ventes TSM région)|r", 1, true)
+  and tip:find("|cffffd100Autres ventes|r || région ≈ 1,7/jour |cff9d9d9d(TSM)|r", 1, true),
+  "infobulle : verdict et sa source TSM, ventes de la region\n" .. tip)
+SlashCmdList.VEPINDUSTRIESMARKET("item 7080")
+shown = nil
+for _, fs in ipairs(fontStrings) do
+  local text = rawget(fs, "text")
+  if type(text) == "string" and text:find("Ventes région", 1, true) then shown = text end
+end
+ok(shown and shown:find("Ventes région|r ≈ 195/jour |cff9d9d9d(TSM, 67 % vendues)|r", 1, true),
+  "fenetre : ventes de la region TSM et taux de vente\n" .. tostring(shown))
+
+-- /vim status
+vim("status")
+ok(said[#said - 1]:find("TSM présent (sans date de téléchargement)", 1, true), "/vim status : TSM present " .. said[#said - 1])
+useTSM(nil)
+vim("status")
+ok(said[#said - 1]:find("TSM absent", 1, true), "/vim status : TSM absent " .. said[#said - 1])
+TSM_API = { GetCustomPriceValue = "?" }
+vim("status")
+ok(said[#said - 1]:find("TSM format non reconnu", 1, true) and pcall(M.Report, 7080),
+  "/vim status : TSM d'un format inattendu, sans erreur " .. said[#said - 1])
+
+-- nothing of TSM in the Comparisons nor in game exchange: the same scans give the same Comparisons and messages
+local function shared(withTSM)
+  useTSM(withTSM and TSM_APPDATA or nil)
+  VepIndustriesMarketDB = {}
+  M.Ingest({ [7080] = { tier(75000, 1, 20, 3) }, [14136] = { tier(480000, 1, 3, 3) } }, NOW - 1800, "PvE", "Horde", "Boris")
+  M.Report(7080); M.Report(14136); A.Check(NOW - 1200)
+  M.Ingest({ [7080] = { tier(74000, 1, 15, 3) }, [14136] = { tier(470000, 1, 2, 3) } }, NOW - 600, "PvE", "Horde", "Boris")
+  M.Report(7080); M.Report(14136); A.Check(NOW)
+  local out = {}
+  for _, c in ipairs(VepIndustriesMarketDB.comparisons) do
+    out[#out + 1] = table.concat(X.Pack("C", M.Id(c), X.Encode(c)), "|")
+  end
+  return table.concat(out, "\n"), VepIndustriesMarketDB.comparisons[1]
+end
+local withTSM, c = shared(true)
+local without = shared(false)
+ok(withTSM == without and (c.items == "14136 1 2 470000,7080 5 15 74000" or c.items == "7080 5 15 74000,14136 1 2 470000"),
+  "TSM charge : Comparaison et messages d'echange identiques, aucune valeur TSM " .. tostring(c and c.items))
+ok(not withTSM:find("58050", 1, true) and not withTSM:find("62698", 1, true), "aucun prix TSM dans les messages")

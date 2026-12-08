@@ -102,6 +102,9 @@ function GM.AdviceText(r)
     return txt
 end
 
+-- what a verdict rests on when it is another source's sales (Market.Report's source), shown after it
+local VERDICT_SOURCE = { tsm = "ventes TSM région" }
+
 -- r: a Market.Report; sep: between the verdict and the estimated sales, "  " by default (tooltip), a line break in
 -- the window, too narrow for both on one line
 function GM.TrendText(r, sep)
@@ -109,12 +112,16 @@ function GM.TrendText(r, sep)
     local v, trend = r.verdict, r.trend
     local txt = hex(COLOR[v]) .. LABEL[v] .. "|r"
     local sales = r.source == "sales"
-    if trend.price then -- nil when the trend has no verdict, even under a verdict from the sales
-        txt = txt .. "  prix " .. pct(trend.price) .. "  stock " .. pct(trend.stock, true)
-    elseif v == "none" and trend.age and trend.age > M.WINDOW then
-        txt = hex(COLOR.none) .. "Données vieilles de " .. trend.age .. " j|r"
+    if VERDICT_SOURCE[r.source] then -- the trend's figures would read as the reason
+        txt = txt .. " " .. hex(TEXT.muted) .. "(" .. VERDICT_SOURCE[r.source] .. ")|r"
+    else
+        if trend.price then -- nil when the trend has no verdict, even under a verdict from the sales
+            txt = txt .. "  prix " .. pct(trend.price) .. "  stock " .. pct(trend.stock, true)
+        elseif v == "none" and trend.age and trend.age > M.WINDOW then
+            txt = hex(COLOR.none) .. "Données vieilles de " .. trend.age .. " j|r"
+        end
+        txt = txt .. string.format(" %s(%d j)|r", hex(TEXT.muted), (sales and r.estimatedSalesDays or trend.days) or 0)
     end
-    txt = txt .. string.format(" %s(%d j)|r", hex(TEXT.muted), (sales and r.estimatedSalesDays or trend.days) or 0)
     local perDay = r.estimatedSalesPerDay
     if r.scarce then -- a few minutes compared: "0/jour" would read as "does not sell"
         txt = txt .. sep .. hex(TEXT.muted) .. "pas assez de scans|r"
@@ -124,6 +131,19 @@ function GM.TrendText(r, sep)
         if r.goldPerDay then txt = txt .. c .. " · ≈ " .. roughMoney(r.goldPerDay) .. "/jour|r" end
     end
     return txt
+end
+
+-- The sales the other sources measure (r: a Market.Report), nil without any: TSM's in the whole region. In the
+-- window (`long`), one per line with their detail; in the tooltip, one line.
+function GM.OtherSalesText(r, long)
+    local t = r.tsm
+    if not (t and t.regionSoldPerDay) then return nil end
+    if long then
+        return hex(SALES) .. "Ventes région|r ≈ " .. perDayText(t.regionSoldPerDay) .. "/jour " .. hex(TEXT.muted) .. "(TSM"
+            .. (t.regionSaleRate and string.format(", %d %% vendues", math.floor(t.regionSaleRate * 100 + 0.5)) or "")
+            .. ")|r"
+    end
+    return "région ≈ " .. perDayText(t.regionSoldPerDay) .. "/jour " .. hex(TEXT.muted) .. "(TSM)|r"
 end
 
 ---------------------------------------------------------------- window
@@ -316,8 +336,9 @@ function GM.ShowItem(itemID, force)
     local first = today and today - SPAN + 1
     view = { first = first, hist = {}, daily = r.daily }
     if #hist == 0 or not today then
-        local now = GM.ReadingText(r)
+        local now, other = GM.ReadingText(r), GM.OtherSalesText(r, true)
         verdictFS:SetText(hex(COLOR.none) .. "Aucune donnée Auctionator pour cet objet.|r"
+            .. (r.source ~= "trend" and "\n" .. GM.TrendText(r, "\n") or "") .. (other and "\n" .. other or "")
             .. (now and "\n" .. hex(TEXT.bright) .. "Prix du moment|r " .. now or ""))
         emptyFS:SetText("Fais un Full Scan à l'hôtel des ventes"); emptyFS:Show()
         maxPFS:SetText(""); maxSFS:SetText(""); maxSalesFS:SetText("")
@@ -328,8 +349,10 @@ function GM.ShowItem(itemID, force)
     local last = hist[#hist]
     local sell = GM.SellText(r, true)
     local now = GM.ReadingText(r)
-    verdictFS:SetText(GM.AdviceText(r) .. "\n" .. GM.TrendText(r, "\n") .. "\n" .. hex(TEXT.bright) .. "Prix du moment|r "
-        .. (now or money(last.price) .. "  " .. hex(STOCK) .. "stock|r " .. (last.stock or "?"))
+    local other = GM.OtherSalesText(r, true)
+    verdictFS:SetText(GM.AdviceText(r) .. "\n" .. GM.TrendText(r, "\n") .. (other and "\n" .. other or "") .. "\n"
+        .. hex(TEXT.bright) .. "Prix du moment|r " .. (now or money(last.price) .. "  " .. hex(STOCK) .. "stock|r "
+        .. (last.stock or "?"))
         .. (sell and "\n" .. hex(TEXT.bright) .. "Vendu en :|r\n" .. sell or ""))
     fit()
 
@@ -403,12 +426,15 @@ local function onItemTooltip(tooltip, itemID)
     if not itemID or not tooltip.AddDoubleLine then return end
     if VepIndustriesMarketDB and VepIndustriesMarketDB.tooltip == false then return end
     local r = M.Report(itemID)
-    if #r.history > 0 or r.source == "sales" then
+    if #r.history > 0 or r.source ~= "trend" then
         -- the advice first; with it, the sales figures alone (the trend's percentages stay in the /vim window)
         tooltip:AddDoubleLine(hex(TITLE) .. "Conseil|r", GM.AdviceText(r))
-        tooltip:AddDoubleLine(hex(TITLE) .. (r.source == "sales" and "Ventes estimées " or "Tendance ") .. M.WINDOW
-            .. " j|r", r.selling and GM.SalesText(r) or GM.TrendText(r))
+        tooltip:AddDoubleLine(hex(TITLE) .. (r.source == "sales" and "Ventes estimées " .. M.WINDOW .. " j"
+            or r.source == "trend" and "Tendance " .. M.WINDOW .. " j" or "Verdict") .. "|r",
+            r.selling and GM.SalesText(r) or GM.TrendText(r))
     end
+    local other = GM.OtherSalesText(r)
+    if other then tooltip:AddDoubleLine(hex(TITLE) .. "Autres ventes|r", other) end
     local now = GM.ReadingText(r, "  ")
     if now then tooltip:AddDoubleLine(hex(TITLE) .. "Prix du moment|r", now) end
     if f:IsShown() and tooltip == GameTooltip then GM.ShowItem(itemID) end

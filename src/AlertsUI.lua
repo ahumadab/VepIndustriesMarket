@@ -30,6 +30,7 @@ local function alertValue(v)
     if v.kind == "count" then return GM.Market.Int(math.floor(x + 0.5)) end
     if v.kind == "perDay" and x >= 0 then return perDayText(x) .. "/jour" end
     if v.kind == "percent" then return string.format("%+d %%", math.floor(x + 0.5)) end
+    if v.kind == "rate" then return AL.ValueText(x, "rate") end
     return (string.format("%.2f", x):gsub("%.?0+$", ""):gsub("%.", ","))
 end
 function GM.AlertValues(values)
@@ -298,7 +299,8 @@ for k = 1, MAX_LINES do
 end
 local addLineBtn = button(editor, "Ajouter une ligne (ET / OU)", 200)
 local amountHint = text(editor, "GameFontDisableSmall", IW)
-amountHint:SetText("Montants en or : 7po50, 7g50 ou 7 (= 7 po). Stock et ventes : un nombre. Tendance : en %.")
+amountHint:SetText("Montants en or : 7po50, 7g50 ou 7 (= 7 po). Stock et ventes : un nombre. Tendance et taux de vente : "
+    .. "en %. Les valeurs (TSM) viennent de TradeSkillMaster, ventes et prix de toute la région.")
 
 -- Crafter ou vendre: the crafted item, then per ingredient quantity, item, fixed price, Retirer
 local craftLabel = label(editor, "Objet fabriqué", 110)
@@ -335,8 +337,9 @@ insertHint:SetText("Clique dans la formule puis shift-clic sur un objet.")
 local valueLabel = label(editor, "Valeur")
 local valueButtons = {}
 for i, o in ipairs(AL.FIELD_ORDER) do
-    local b = button(editor, o[1], 64)
-    b.insert = "." .. o[1] .. " "
+    local code = AL.FieldCode(o[1])
+    local b = button(editor, code, math.max(64, #code * 7 + 14)) -- wide enough for its name
+    b.insert = "." .. code .. " "
     valueButtons[i] = b
 end
 local opLabel = label(editor, "Opérateur")
@@ -348,7 +351,9 @@ for i, op in ipairs({ "+", "-", "×", "÷", "<", ">", "=", "ET", "OU", "(", ")" 
 end
 local helpFS = text(editor, "GameFontHighlightSmall", IW)
 helpFS:SetText("Un objet (shift-clic) suivi d'une valeur : .prix (Prix minimum), .stock, .ventes (par jour), "
-    .. ".verdict (= Demande, Stable ou Saturé), .tendance (en %), .valeur (or vendu par jour). Montants : 7g50, 70s, "
+    .. ".verdict (= Demande, Stable ou Saturé), .tendance (en %), .valeur (or vendu par jour) ; de TSM, pour toute la "
+    .. "région : .prixRegion (prix de vente moyen), .ventesRegion (ventes par jour), .tauxVente (en %), et pour le "
+    .. "royaume .prixMarche (valeur de marché). Montants : 7g50, 70s, "
     .. "1g20s5c ou 7po50. Calculs avec + - × ÷ et parenthèses, comparaisons < > <= >= =, reliées par ET / OU "
     .. "(ET d'abord). Exemple : [Robe of Winter Night].prix × 0.95 - 4 × [Essence of Water].prix > 0")
 local showHelp = false
@@ -537,7 +542,11 @@ function layout()
         place(insertItemBtn, editor, 0, y); place(insertHint, editor, 86, y + 5); place(helpBtn, editor, IW - 70, y)
         y = y + BUTTON_H + 4
         place(valueLabel, editor, 0, y + 4)
-        for i, b in ipairs(valueButtons) do place(b, editor, LABEL_W + (i - 1) * 66, y) end
+        x = LABEL_W
+        for _, b in ipairs(valueButtons) do -- as many per row as fit in the width
+            if x + b.w > IW then x, y = LABEL_W, y + BUTTON_H + 2 end
+            place(b, editor, x, y); x = x + b.w + 2
+        end
         y = y + BUTTON_H + 4
         place(opLabel, editor, 0, y + 4)
         x = LABEL_W

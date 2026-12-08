@@ -78,9 +78,9 @@ _Avoid_: Sûr, confiance (sauf dans le code)
 _Code_: `confidence = "high"` pour l'objet, `reliable` pour un jour du résumé journalier
 
 **Verdict**:
-Classement d'un objet en Demande, Stable ou Saturé. Il se fonde sur les ventes estimées quand elles sont fiables, sinon sur la tendance ; l'infobulle indique laquelle.
+Classement d'un objet en Demande, Stable ou Saturé. Il se fonde sur les ventes estimées quand elles sont fiables, sinon sur les ventes par jour de la région selon TSM (le stock du Prix du moment, s'il a moins de 24 h, face à elles, mêmes seuils), sinon sur la tendance ; l'infobulle indique laquelle.
 _Avoid_: Statut, note, score
-_Code_: `verdict` (`"demand"`, `"stable"`, `"saturated"`, `"none"` faute de données), sa source `source` (`"sales"`, `"trend"`)
+_Code_: `verdict` (`"demand"`, `"stable"`, `"saturated"`, `"none"` faute de données), sa source `source` (`"sales"`, `"tsm"`, `"trend"`), `salesPerDay`
 
 **Demande**:
 Verdict d'un objet qui s'écoule : au rythme des ventes estimées, le stock actuel part en moins de quelques jours ; sans ventes estimées fiables, stock qui baisse sans que le prix chute.
@@ -105,17 +105,17 @@ _Avoid_: Notification, alarme, trigger
 _Code_: `alert` (`src/Alerts.lua`, `VepIndustriesMarketDB.alerts`, `fired`)
 
 **Condition**:
-Texte qui compare des valeurs d'objets entre elles ou à des nombres et montants en or écrits comme en jeu (`7g50`, `70s`, `1g20s5c`, ou `po`/`pa`/`pc`) : `prix` (Prix minimum) et `stock` (Stock) lus sur le Dernier relevé, `ventes` (Ventes estimées par jour), `verdict` (Verdict, avec `=` seulement), `tendance` (Tendance du prix en %) et `valeur` (Valeur vendue par jour) lus sur le rapport de l'objet. Formules avec `+ - * /` (et `× ÷`), comparaisons `< > <= >= =` (et `≤ ≥`), reliées par `ET` / `OU` (ET d'abord) et des parenthèses. Une Condition qui lit des Ventes estimées, un Verdict ou une Valeur vendue par jour non Fiables n'est pas évaluée (« données insuffisantes »). L'objet est désigné par un shift-clic (lien) ou par son nom anglais exact entre crochets, gardé sous forme d'itemID (`[7080].prix > 7g50`).
+Texte qui compare des valeurs d'objets entre elles ou à des nombres et montants en or écrits comme en jeu (`7g50`, `70s`, `1g20s5c`, ou `po`/`pa`/`pc`) : `prix` (Prix minimum) et `stock` (Stock) lus sur le Dernier relevé, `ventes` (Ventes estimées par jour), `verdict` (Verdict, avec `=` seulement), `tendance` (Tendance du prix en %) et `valeur` (Valeur vendue par jour) lus sur le rapport de l'objet, et de TSM `prixRegion` (prix de vente moyen de la région), `ventesRegion` (ventes par jour de la région), `tauxVente` (taux de vente de la région, en %) et `prixMarche` (valeur de marché du royaume). Formules avec `+ - * /` (et `× ÷`), comparaisons `< > <= >= =` (et `≤ ≥`), reliées par `ET` / `OU` (ET d'abord) et des parenthèses. Une Condition qui lit des Ventes estimées, un Verdict ou une Valeur vendue par jour non Fiables n'est pas évaluée (« données insuffisantes »). L'objet est désigné par un shift-clic (lien) ou par son nom anglais exact entre crochets, gardé sous forme d'itemID (`[7080].prix > 7g50`).
 _Avoid_: Règle, filtre, critère
 _Code_: `condition` (`Alerts.Parse`, `Alerts.Evaluate`)
 
 **Dernier relevé** (ou **Prix du moment**):
-Pour un objet, le prix minimum et le stock du relevé le plus récent à heure exacte, toutes Sources confondues : le Scan complet stocké, les Comparaisons gardées de la faction du joueur (son prix minimum et son stock à la fin de la Comparaison) ; un relevé qui ne liste pas l'objet dit qu'il n'est pas en vente. S'il a plus de 24 h, la journée Auctionator du jour prend le relais. Trop vieux au-delà de 24 h : une Alerte qui en dépend ne se déclenche pas (« données trop vieilles »). Il porte sa Source et son âge, affichés à côté du prix.
+Pour un objet, le prix minimum et le stock du relevé le plus récent à heure exacte, toutes Sources confondues : le Scan complet stocké, les Comparaisons gardées de la faction du joueur (son prix minimum et son stock à la fin de la Comparaison) ; un relevé qui ne liste pas l'objet dit qu'il n'est pas en vente. S'il a plus de 24 h, la journée Auctionator du jour prend le relais, puis le prix minimum (ou la valeur de marché) de TSM, sans date ni stock. Trop vieux au-delà de 24 h : une Alerte qui en dépend ne se déclenche pas (« données trop vieilles »). Il porte sa Source et son âge, affichés à côté du prix.
 _Avoid_: Dernier scan, dernier prix, cours
 _Code_: `Market.LastReading` (`source`, `time`, `detail`), `Report.reading`
 
 **Source**:
-D'où vient une valeur : un Scan complet du joueur ou une Comparaison d'un ami (relevés VIM), l'historique d'Auctionator. Lue sans jamais être écrite ; seuls les relevés VIM entrent dans les Comparaisons, l'échange en jeu et le Script de synchro. `/vim status` dit pour chacune si elle est présente, absente ou d'un format non reconnu.
+D'où vient une valeur : un Scan complet du joueur ou une Comparaison d'un ami (relevés VIM), l'historique d'Auctionator, TSM (TradeSkillMaster, par son API publique : valeurs de son appli, sans date de téléchargement ; les valeurs « région » couvrent tout Forever-EU). Lue sans jamais être écrite ; seuls les relevés VIM entrent dans les Comparaisons, l'échange en jeu et le Script de synchro. `/vim status` dit pour chacune si elle est présente, absente ou d'un format non reconnu.
 _Avoid_: Fournisseur, provider, origine
 _Code_: `GM.Sources` (`src/Sources.lua`, `Sources.Label`, `Sources.Status`)
 

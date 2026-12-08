@@ -3,7 +3,7 @@
 ## Notes: Tendance prix/stock des objets de l'hôtel des ventes (historique Auctionator). Par VepIndustries.
 ## Author: VepIndustries (Boris AHUMADA)
 ## Version: @version@
-## OptionalDeps: Auctionator
+## OptionalDeps: Auctionator, TradeSkillMaster
 ## SavedVariables: VepIndustriesMarketDB
 
 Libs\ChatThrottleLib.lua

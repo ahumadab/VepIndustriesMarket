@@ -450,14 +450,17 @@ end
 -- Dernier relevé (the Prix du moment) of item `id` on the auction house of `faction` at `now` (default: now):
 -- { time (nil: undated), price (nil: none listed), stock (nil: unknown), source, detail }, nil without any. The most
 -- recent reading of an exact time (full scan, Comparison) when under M.FRESH old; otherwise Auctionator's day of
--- `now`; otherwise the most recent of all, too old. An item a reading does not list has none in sale then: no price,
--- stock 0. source: "scan", "friend", "auctionator" (Sources.lua names them).
+-- `now`; otherwise TSM's price (undated, stock unknown); otherwise the most recent of all, too old. An item a reading
+-- does not list has none in sale then: no price, stock 0. source: "scan", "friend", "auctionator", "tsm" (Sources.lua
+-- names them).
 function M.LastReading(id, faction, now)
     now = now or time()
     local best = ownReading(VepIndustriesMarketDB or {}, id, faction)
     if best and best.time >= now - M.FRESH then return best end
     local day = GM.Sources.Auctionator(id, now)
     if day and day.time >= now - M.FRESH then return day end
+    local tsm = GM.Sources.TSMReading(id)
+    if tsm then return tsm end
     if day and not (best and best.time >= day.time) then return day end
     return best
 end
@@ -527,11 +530,19 @@ local function commonLot(tiers)
     return best or 1
 end
 
--- { verdict, source, reading (the Prix du moment: M.LastReading of the player's faction, now), trend = { price, stock, days, age }, estimatedSalesPerDay, estimatedSalesDays (compared days in
+-- verdict of `stock` against `perDay` units sold per day: demand when it lasts under DEMAND_DAYS, saturated over
+-- SATURATED_DAYS (stock left without any sale included), stable between
+local function byStock(stock, perDay)
+    return stock < M.DEMAND_DAYS * perDay and "demand" or stock > M.SATURATED_DAYS * perDay and "saturated" or "stable"
+end
+
+-- { verdict, source, salesPerDay (the sales per day the verdict rests on, nil from the trend), reading (the Prix du
+-- moment: M.LastReading of the player's faction, now), tsm (Sources.TSM: TSM's values, nil without), trend = { price, stock, days, age }, estimatedSalesPerDay, estimatedSalesDays (compared days in
 -- the window), estimatedSalesSeconds (compared time in the window), scarce, goldPerDay (copper: estimatedSalesPerDay x
 -- the lowest price of the latest full scan, nil without either), selling (time to sell one lot of the usual size just
--- under the lowest price, at +5 % and +10 %: see sellAt; nil without estimated sales or when scarce), confidence, history, today, tiers, daily }. verdict from the estimated sales when their confidence is "high" (source "sales"), from the trend otherwise
--- (source "trend"); the stock they are set against is the item's in the latest full scan, 0 when absent.
+-- under the lowest price, at +5 % and +10 %: see sellAt; nil without estimated sales or when scarce), confidence, history, today, tiers, daily }. verdict from the estimated sales when their confidence is "high" (source "sales"),
+-- set against the item's stock in the latest full scan (0 when absent); otherwise from TSM's region sold per day
+-- (source "tsm") against the stock of a fresh Prix du moment; from the trend otherwise (source "trend").
 -- price/stock: relative change of the latest day vs the median of the window; history: ascending { day, price, stock }
 -- tiers: the item in the latest full scan, by price, lot size, time left; daily: { [day] = { price, stock, scans,
 -- estimatedSales, seconds, estimatedSalesPerDay, reliable, scarce } }, the last three on compared days only. estimatedSalesPerDay
@@ -567,16 +578,25 @@ function M.Report(itemID)
         selling = { sellAt(tiers, perDay, math.max(1, low - 1), lot), sellAt(tiers, perDay, math.floor(low * 1.05), lot),
             sellAt(tiers, perDay, math.floor(low * 1.10), lot) }
     end
+    local now = time()
+    local reading = M.LastReading(itemID, UnitFactionGroup and UnitFactionGroup("player"), now)
+    -- the stock of the Prix du moment, when fresh, for a verdict on another source's sales
+    local current = reading and reading.stock and not (reading.time and reading.time < now - M.FRESH) and reading.stock
+    local tsm = GM.Sources.TSM(itemID)
+    local salesPerDay
     if perDay and reliable then
         local stock = 0
         for _, t in ipairs(tiers) do stock = stock + t.size * t.count end
-        verdict, source = stock < M.DEMAND_DAYS * perDay and "demand"
-            or stock > M.SATURATED_DAYS * perDay and "saturated" or "stable", "sales"
+        verdict, source, salesPerDay = byStock(stock, perDay), "sales", perDay
+    elseif current and tsm and tsm.regionSoldPerDay then
+        verdict, source, salesPerDay = byStock(current, tsm.regionSoldPerDay), "tsm", tsm.regionSoldPerDay
     end
     return {
         verdict = verdict,
         source = source,
-        reading = M.LastReading(itemID, UnitFactionGroup and UnitFactionGroup("player")),
+        salesPerDay = salesPerDay,
+        reading = reading,
+        tsm = tsm,
         trend = { price = r.price, stock = r.stock, days = r.days, age = r.age },
         estimatedSalesPerDay = perDay,
         estimatedSalesDays = days,
