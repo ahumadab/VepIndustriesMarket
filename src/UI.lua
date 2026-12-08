@@ -458,7 +458,8 @@ end)
 local function status()
     local s = M.Status()
     if not s then
-        GM.Say("Aucun Scan complet enregistré : ouvre l'hôtel des ventes (Auctionator en mode replicate).")
+        GM.Say("Aucun Scan complet enregistré : ouvre l'hôtel des ventes avec un addon qui en fait (Goonberg Terminal, "
+            .. "Auctionator en mode replicate...).")
         return
     end
     GM.Say(string.format("Dernier Scan complet : %s (%s), %d objets, %d Ko de données.", date("%d/%m %H:%M", s.time),

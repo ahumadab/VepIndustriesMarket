@@ -122,19 +122,25 @@ local _, shown = A.Evaluate(A.Parse("1 < [Silk Cloth].stock"), later + 60)
 ok(shown[1].value == stock and shown[1].kind == "count", "valeur montree : le cote qui n'est pas un simple nombre")
 
 ---------------------------------------------------------------- firing, after full scans (Capture.lua)
--- a full scan of Auctionator: rows { itemID, unit price, auctions } of 1 unit, at time `at`
+-- a full scan signalled by the game (REPLICATE_ITEM_LIST_UPDATE): rows { itemID, unit price, auctions } of 1 unit,
+-- at time `at`
 local function scan(at, rows)
   local data = {}
   for _, r in ipairs(rows) do
     for _ = 1, r[3] do
       local info = {}
-      info[3], info[10], info[17] = 1, r[2], r[1]
-      data[#data + 1] = { replicateInfo = info, timeLeft = 3 }
+      info[3], info[10], info[17], info[18] = 1, r[2], r[1], true
+      data[#data + 1] = { info = info, timeLeft = 3 }
     end
   end
+  C_AuctionHouse = {
+    GetNumReplicateItems = function() return #data end,
+    GetReplicateItemInfo = function(i) return table.unpack(data[i + 1].info, 1, 18) end,
+    GetReplicateItemTimeLeft = function(i) return data[i + 1].timeLeft end,
+  }
   local clock = time
   time = function() return at end
-  LISTENERS[Auctionator.FullScan.Events.ScanComplete]:ReceiveEvent(Auctionator.FullScan.Events.ScanComplete, data)
+  fire("REPLICATE_ITEM_LIST_UPDATE")
   time = clock
 end
 VepIndustriesMarketDB = {}
