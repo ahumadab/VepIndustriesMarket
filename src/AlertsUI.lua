@@ -172,6 +172,20 @@ local function place(widget, parent, x, y)
 end
 local function height(fs) return math.max(fs:GetStringHeight() or 0, 12) end
 
+-- Relayouts hide every widget then show those still in use: hiding an edit box takes its keyboard focus, so typing
+-- stopped after one character (each keystroke relays out). The field being typed in gets its focus and cursor back.
+local function keepingFocus(fn)
+    return function(...)
+        local box = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+        local cursor = box and box.GetCursorPosition and box:GetCursorPosition()
+        fn(...)
+        if box and box.IsShown and box:IsShown() and not box:HasFocus() then
+            box:SetFocus()
+            if cursor then box:SetCursorPosition(cursor) end
+        end
+    end
+end
+
 -- a menu of options { { value, label } }: the game's dropdown (WowStyle1DropdownTemplate + MenuUtil, as Auctionator
 -- on Forever), else a button that goes to the next option. d.value; d:Set(v) shows it, d:Pick(v) also calls onPick.
 local function dropdown(parent, w, options, onPick)
@@ -487,7 +501,7 @@ local function resize(contentH)
     if panel:IsShown() then f:SetSize(PANEL_W, TOP + contentH + BOTTOM) end
 end
 
-function layout()
+local function layoutNow()
     if not editor:IsShown() then return end
     hideEditor()
     local y = 0
@@ -561,6 +575,7 @@ function layout()
     place(saveBtn, editor, 0, y); place(cancelBtn, editor, 116, y); y = y + BUTTON_H
     resize(y)
 end
+layout = keepingFocus(layoutNow)
 
 -- opens the assistant on spec (a copy of an Alerte for Modifier, an empty one for a new Alerte)
 local function openEditor(spec, index)
@@ -800,7 +815,8 @@ local function modelSummary(m)
     return AL.TYPES[m.type] .. " — à choisir : " .. table.concat(labels, ", ")
 end
 
-local function layoutModels()
+local layoutModels
+local function layoutModelsNow()
     for _, r in ipairs(modelRows) do for _, w in pairs(r) do w:Hide() end end
     for n = 1, AL.MAX_SLOTS do slotLabels[n]:Hide(); slotBoxes[n]:Hide() end
     for _, w in ipairs({ modelMore, modelNameLabel, modelName, modelNoteLabel, modelNote, modelLive, createBtn }) do
@@ -848,6 +864,7 @@ local function layoutModels()
     place(createBtn, modelView, 0, y); place(backBtn, modelView, 136, y); y = y + BUTTON_H
     resize(y)
 end
+layoutModels = keepingFocus(layoutModelsNow)
 
 -- the Alerte the Modèle gives with the items chosen: its state and Explication, or what is missing
 function refreshModel()
