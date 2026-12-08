@@ -1,5 +1,6 @@
 -- Sales under a new lower minimum: infer only what visible reposts and possible expiry cannot explain.
 loadAddonFile("Trend.lua")
+loadAddonFile("Sources.lua")
 loadAddonFile("Market.lua")
 local M = VepIndustriesMarket.Market
 local function sold(before, after, gap)
