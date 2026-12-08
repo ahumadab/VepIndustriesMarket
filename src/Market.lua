@@ -88,10 +88,15 @@ end
 -- at most 2 decimals, trailing zeros dropped
 local function num(x) return (string.format("%.2f", math.max(0, x)):gsub("%.?0+$", "")) end
 
+-- integer `n` as decimal text: string.format("%d") only takes 32-bit integers in game (a lot listed at the maximum
+-- buyout, 99 999 999 999 copper, lost a whole full scan) and in Fengari
+local function int(n) return string.format("%.0f", n) end
+M.Int = int
+
 local function writeDay(daily, id, day, d)
     daily[id] = daily[id] or {}
-    daily[id][day] = string.format("%s %d %d", d.price and string.format("%d", d.price) or "-", d.stock or 0,
-            d.scans or 0)
+    daily[id][day] = string.format("%s %s %s", d.price and int(d.price) or "-", int(d.stock or 0),
+            int(d.scans or 0))
         .. (d.seconds >= 0.005 and " " .. num(d.estimatedSales) .. " " .. num(d.seconds) or "")
 end
 
@@ -342,8 +347,8 @@ function M.Ingest(scan, now, realm, faction, author)
     end
     local before, entries = gap and prev.items or {}, {}
     local function entry(id, sold, stock, price)
-        entries[#entries + 1] = string.format("%d %s %d %s", id, sold and string.format("%d", sold) or "-", stock,
-            price and string.format("%d", price) or "-")
+        entries[#entries + 1] = string.format("%s %s %s %s", int(id), sold and int(sold) or "-", int(stock),
+            price and int(price) or "-")
     end
     done = 0
     for id in pairs(items) do
